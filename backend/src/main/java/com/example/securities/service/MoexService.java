@@ -1,6 +1,7 @@
 package com.example.securities.service;
 
 import com.example.securities.dto.CandleDto;
+import com.example.securities.dto.PriceChange;
 import com.example.securities.repository.SecurityRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -131,7 +132,7 @@ public class MoexService {
             String tillDate = (till != null && !till.isBlank()) ? till.trim() : LocalDate.now().toString();
 
             String url = String.format(
-                    "https://moex.com",
+                    "https://iss.moex.com/iss/engines/stock/markets/%s/boards/%s/securities/%s/candles.json?from=%s&till=%s&interval=%s&iss.meta=off",
                     market, board, cleanTicker, fromDate, tillDate, intervalParam
             );
 
@@ -250,5 +251,25 @@ public class MoexService {
         System.out.println("[АВТООБНОВЛЕНИЕ] Запуск синхронизации рынков...");
         int count = syncAllMarket();
         System.out.println("[АВТООБНОВЛЕНИЕ] Завершено. Обновлено/добавлено бумаг: " + count);
+    }
+
+    public PriceChange getPriceChangeForPeriod(String ticker, String from, String till) {
+        List<CandleDto> candles = getHistory(ticker, from, till, "24"); // Берем дневные свечи
+
+        if (candles == null || candles.isEmpty()) {
+            return new PriceChange(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        }
+
+        BigDecimal startPrice = candles.get(0).getClose(); // Цена на начало периода
+        BigDecimal endPrice = candles.get(candles.size() - 1).getClose(); // Цена на конец периода
+
+        BigDecimal changeRub = endPrice.subtract(startPrice);
+        BigDecimal changePercent = BigDecimal.ZERO;
+
+        if (startPrice.compareTo(BigDecimal.ZERO) > 0) {
+            changePercent = changeRub.divide(startPrice, 4, java.math.RoundingMode.HALF_UP).multiply(new BigDecimal(100)).setScale(2, java.math.RoundingMode.HALF_UP);
+        }
+
+        return new PriceChange(startPrice, endPrice, changeRub, changePercent);
     }
 }

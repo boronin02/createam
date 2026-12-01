@@ -11,4 +11,5 @@ public class PortfolioSummaryDto {
     private Long totalAssets;
     private BigDecimal totalValue;
     private BigDecimal totalPnl;
+    private BigDecimal yieldPercent;
 }

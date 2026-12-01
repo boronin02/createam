@@ -1,6 +1,7 @@
 package com.example.securities.repository;
 
 import com.example.securities.dto.AccountDto;
+import com.example.securities.dto.AccountSummaryDto;
 import lombok.AllArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -58,5 +59,26 @@ public class AccountRepository {
 
     public void updateAccountName(Long id, String newName) {
         jdbcTemplate.update("UPDATE account SET name = ? WHERE id_account = ?", newName, id);
+    }
+
+    public List<AccountSummaryDto> getAccountsSummary(String username) {
+        String sql = """
+                SELECT v.id_account, v.account_number, v.account_name, v.total_assets, 
+                       v.total_value, v.total_pnl, v.yield_percent
+                FROM v_accounts_summary v
+                JOIN participants p ON p.id_investor = (
+                    SELECT id_investor FROM account WHERE id_account = v.id_account
+                )
+                WHERE p.username = ?
+                """;
+        return jdbcTemplate.query(sql, (rs, rowNum) -> new AccountSummaryDto(
+                rs.getLong("id_account"),
+                rs.getString("account_number"),
+                rs.getString("account_name"),
+                rs.getLong("total_assets"),
+                rs.getBigDecimal("total_value"),
+                rs.getBigDecimal("total_pnl"),
+                rs.getBigDecimal("yield_percent")
+        ), username);
     }
 }

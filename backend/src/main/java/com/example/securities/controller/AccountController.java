@@ -1,9 +1,8 @@
 package com.example.securities.controller;
 
-import com.example.securities.dto.AccountCreateRequest;
-import com.example.securities.dto.AccountDto;
-import com.example.securities.dto.AccountUpdateRequest;
+import com.example.securities.dto.*;
 import com.example.securities.repository.AccountRepository;
+import com.example.securities.service.YieldCalculationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -11,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -19,6 +19,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AccountController {
     private final AccountRepository accountRepository;
+    private final YieldCalculationService yieldCalculationService;
 
     @GetMapping
     public List<AccountDto> getMyAccounts(Principal principal) {
@@ -58,5 +59,33 @@ public class AccountController {
 
         accountRepository.updateAccountName(id, request.getName());
         return ResponseEntity.ok("Название счёта обновлено");
+    }
+
+    @GetMapping("/{id}/yield")
+    public ResponseEntity<?> getYield(
+                                       @PathVariable Long id,
+                                       @RequestParam String from,
+                                       @RequestParam String to,
+                                       Principal principal) {
+
+        if (!accountRepository.isAccountOwnedByUser(id, principal.getName())) {
+            // Возвращаем строку с ошибкой (это ResponseEntity<String>)
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Доступ запрещен");
+        }
+
+        try {
+            LocalDate t0 = LocalDate.parse(from);
+            LocalDate t1 = LocalDate.parse(to);
+            YieldPeriodResponse response = yieldCalculationService.calculate(id, t0, t1);
+
+            return ResponseEntity.ok(response);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body("Ошибка расчета: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/summary")
+    public List<AccountSummaryDto> getAccountsSummary(Principal principal) {
+        return accountRepository.getAccountsSummary(principal.getName());
     }
 }

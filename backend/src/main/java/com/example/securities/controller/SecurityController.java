@@ -55,4 +55,14 @@ public class SecurityController {
     public String syncBonds() {
         return "Обновлено облигаций: " + moexService.syncBonds();
     }
+
+    @GetMapping("/{ticker}/price-change")
+    public ResponseEntity<?> getPriceChange(
+            @PathVariable String ticker,
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String till) {
+
+        var change = moexService.getPriceChangeForPeriod(ticker.toUpperCase(), from, till);
+        return ResponseEntity.ok(change);
+    }
 }

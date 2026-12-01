@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.security.Principal;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/portfolio")
@@ -41,5 +42,18 @@ public class PortfolioController {
 
         PortfolioSummaryDto summary = portfolioRepository.getPortfolioSummary(accountId);
         return ResponseEntity.ok(summary);
+    }
+
+    @GetMapping("/{accountId}/securities/{ticker}")
+    public ResponseEntity<?> getSecurityInPortfolio(@PathVariable Long accountId, @PathVariable String ticker, Principal principal) {
+        if (!accountRepository.isAccountOwnedByUser(accountId, principal.getName())) {
+            return ResponseEntity.status(403).body("Доступ запрещен");
+        }
+
+        Map<String, Object> result = portfolioRepository.getSecurityYieldInAccount(accountId, ticker);
+        if (result == null) {
+            return ResponseEntity.status(404).body("Этой бумаги нет на данном счете");
+        }
+        return ResponseEntity.ok(result);
     }
 }

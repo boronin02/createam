@@ -16,7 +16,6 @@ BEGIN
     RETURN COALESCE(NEW, OLD);
 END;
 $$ LANGUAGE plpgsql;
-
 CREATE TRIGGER trg_audit_operation
 AFTER INSERT OR UPDATE OR DELETE ON operation_register
 FOR EACH ROW EXECUTE FUNCTION fn_audit_operation();

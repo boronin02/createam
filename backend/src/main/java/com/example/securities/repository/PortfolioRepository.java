@@ -8,6 +8,7 @@ import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 @Repository
 @AllArgsConstructor
@@ -41,10 +42,26 @@ public class PortfolioRepository {
         List<PortfolioSummaryDto> list = jdbcTemplate.query(sql, (rs, rowNum) -> new PortfolioSummaryDto(
                 rs.getLong("total_assets"),
                 rs.getBigDecimal("total_value"),
-                rs.getBigDecimal("total_pnl")
+                rs.getBigDecimal("total_pnl"),
+                getPortfolioYield(accountId) // <-- Вызываем нашу функцию
         ), accountId);
 
-        // Если портфель пуст (нет ни одной бумаги), возвращаем нули
-        return list.isEmpty() ? new PortfolioSummaryDto(0L, BigDecimal.ZERO, BigDecimal.ZERO) : list.get(0);
+        return list.isEmpty() ? new PortfolioSummaryDto(0L, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO) : list.get(0);
+    }
+
+    public java.math.BigDecimal getPortfolioYield(Long accountId) {
+        String sql = "SELECT fn_get_portfolio_yield(?)";
+        return jdbcTemplate.queryForObject(sql, java.math.BigDecimal.class, accountId);
+    }
+
+    public Map<String, Object> getSecurityYieldInAccount(Long accountId, String ticker) {
+        String sql = """
+                SELECT ticker, security_name, quantity, average_purchase_price, 
+                       current_price, current_value, unrealized_pnl, yield_percent
+                FROM v_portfolio_pnl
+                WHERE id_account = ? AND ticker = ?
+                """;
+        List<Map<String, Object>> result = jdbcTemplate.queryForList(sql, accountId, ticker.toUpperCase());
+        return result.isEmpty() ? null : result.get(0);
     }
 }
