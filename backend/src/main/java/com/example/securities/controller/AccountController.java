@@ -28,9 +28,17 @@ public class AccountController {
 
     @PostMapping
     public ResponseEntity<String> createAccount(@RequestBody AccountCreateRequest request, Principal principal) {
-        Long newId = accountRepository.createAccount(principal.getName(), request.getName(),
-                request.getAccountNumber(), request.getCurrencyId());
+        String accountNumber = request.getAccountNumber();
+        if (accountNumber == null || accountNumber.isBlank()) {
+            accountNumber = "40817" + String.format("%015d", (long) (Math.random() * 1_000_000_000_000_000L));
+        }
 
+        Long newId = accountRepository.createAccount(
+                principal.getName(),
+                accountNumber,
+                request.getName(),
+                request.getCurrencyId()
+        );
         return ResponseEntity.status(HttpStatus.CREATED).body("Счет успешно создан. ID: " + newId);
     }
 
