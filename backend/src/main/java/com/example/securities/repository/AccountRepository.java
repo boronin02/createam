@@ -63,8 +63,8 @@ public class AccountRepository {
 
     public List<AccountSummaryDto> getAccountsSummary(String username) {
         String sql = """
-                SELECT v.id_account, v.account_number, v.account_name, v.total_assets, 
-                       v.total_value, v.total_pnl, v.yield_percent
+                SELECT v.id_account, v.account_number, v.account_name, v.total_assets,
+                       v.total_value, v.total_pnl, v.yield_rub, v.yield_percent
                 FROM v_accounts_summary v
                 JOIN participants p ON p.id_investor = (
                     SELECT id_investor FROM account WHERE id_account = v.id_account
@@ -78,6 +78,7 @@ public class AccountRepository {
                 rs.getLong("total_assets"),
                 rs.getBigDecimal("total_value"),
                 rs.getBigDecimal("total_pnl"),
+                rs.getBigDecimal("yield_rub"),        // <-- маппинг
                 rs.getBigDecimal("yield_percent")
         ), username);
     }
