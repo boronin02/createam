@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import axios from "axios";
 
 import { reportApi } from "@/entities/report/api/reportApi";
-
 import styles from "./Reports.module.scss";
 
 type ReportType = "operations" | "incomes" | "freshness" | "commissions";
@@ -31,29 +30,74 @@ const reportLoaders = {
   commissions: reportApi.getCommissions,
 };
 
-function formatValue(value: unknown): string {
-  if (value === null || value === undefined) {
-    return "—";
+// Словарь для перевода ключей JSON в человекочитаемые заголовки
+const columnTitles: Record<string, string> = {
+  id_operation: "ID операции",
+  operation_date: "Дата",
+  account_number: "Счет",
+  operation_type: "Тип операции",
+  ticker: "Тикер",
+  security_name: "Наименование",
+  quantity: "Кол-во",
+  price: "Цена",
+  total_amount: "Сумма",
+  commission: "Комиссия",
+
+  id_payment: "ID выплаты",
+  payment_date: "Дата",
+  amount: "Сумма",
+  income_type: "Тип дохода",
+
+  id_account: "ID счета",
+  day: "Дата",
+  total_commission: "Сумма комиссий",
+  operations_count: "Кол-во операций",
+
+  status: "Статус",
+  last_update: "Последнее обновление",
+};
+
+function formatValue(key: string, value: unknown): string {
+  if (value === null || value === undefined) return "—";
+
+  // Форматируем дробные числа (цены, суммы)
+  if (typeof value === "number" && !Number.isInteger(value)) {
+    return new Intl.NumberFormat("ru-RU", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value);
   }
 
-  if (typeof value === "object") {
-    return JSON.stringify(value);
+  // Форматируем целые числа (количество, суммы без копеек)
+  if (typeof value === "number" && Number.isInteger(value)) {
+    return new Intl.NumberFormat("ru-RU").format(value);
   }
 
+  // Форматируем даты (если пришел ISO-формат с временем)
+  if (
+    key.includes("date") &&
+    typeof value === "string" &&
+    value.includes("T")
+  ) {
+    return new Date(value).toLocaleDateString("ru-RU");
+  }
+
+  // Если это поле статуса — можно подсветить, но пока просто возвращаем строку
   return String(value);
 }
 
 function ReportTable({ data }: { data: unknown }) {
   if (data === null || data === undefined) {
-    return <p>Данные отсутствуют</p>;
+    return <p className={styles.message}>Данные отсутствуют</p>;
   }
 
   const rows = Array.isArray(data) ? data : [data];
 
   if (rows.length === 0) {
-    return <p>Данные отсутствуют</p>;
+    return <p className={styles.message}>Данные отсутствуют</p>;
   }
 
+  // Если пришел не массив объектов (например, просто строка статуса)
   if (
     rows.some(
       (item) =>
@@ -63,12 +107,13 @@ function ReportTable({ data }: { data: unknown }) {
     return (
       <div className={styles.reportValues}>
         {rows.map((item, index) => (
-          <pre key={index}>{formatValue(item)}</pre>
+          <pre key={index}>{String(item)}</pre>
         ))}
       </div>
     );
   }
 
+  // Собираем все уникальные ключи из всех объектов
   const columns = Array.from(
     new Set(
       rows.flatMap((item) => Object.keys(item as Record<string, unknown>)),
@@ -76,7 +121,7 @@ function ReportTable({ data }: { data: unknown }) {
   );
 
   if (columns.length === 0) {
-    return <p>Данные отсутствуют</p>;
+    return <p className={styles.message}>Данные отсутствуют</p>;
   }
 
   return (
@@ -85,7 +130,7 @@ function ReportTable({ data }: { data: unknown }) {
         <thead>
           <tr>
             {columns.map((column) => (
-              <th key={column}>{column}</th>
+              <th key={column}>{columnTitles[column] || column}</th>
             ))}
           </tr>
         </thead>
@@ -97,7 +142,7 @@ function ReportTable({ data }: { data: unknown }) {
             return (
               <tr key={index}>
                 {columns.map((column) => (
-                  <td key={column}>{formatValue(row[column])}</td>
+                  <td key={column}>{formatValue(column, row[column])}</td>
                 ))}
               </tr>
             );
@@ -112,7 +157,6 @@ export function Reports() {
   const router = useRouter();
 
   const [activeTab, setActiveTab] = useState<ReportType>("operations");
-
   const [data, setData] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -168,33 +212,35 @@ export function Reports() {
   }, [activeTab, router]);
 
   return (
-    <section className={styles.reports}>
-      <h1 className={styles.title}>Отчёты и аналитика</h1>
+    <main className={styles.page}>
+      <div className={styles.container}>
+        <h1 className={styles.title}>Отчёты и аналитика</h1>
 
-      <div className={styles.tabs}>
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            className={activeTab === tab.id ? styles.activeTab : ""}
-            onClick={() => setActiveTab(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
+        <div className={styles.tabs}>
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={activeTab === tab.id ? styles.activeTab : styles.tab}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className={styles.reportContent}>
+          <h2 className={styles.reportTitle}>{reportTitles[activeTab]}</h2>
+
+          {loading ? (
+            <p className={styles.message}>Загрузка отчёта...</p>
+          ) : error ? (
+            <p className={styles.error}>{error}</p>
+          ) : (
+            <ReportTable data={data} />
+          )}
+        </div>
       </div>
-
-      <div className={styles.reportContent}>
-        <h2>{reportTitles[activeTab]}</h2>
-
-        {loading ? (
-          <p className={styles.message}>Загрузка отчёта...</p>
-        ) : error ? (
-          <p className={styles.error}>{error}</p>
-        ) : (
-          <ReportTable data={data} />
-        )}
-      </div>
-    </section>
+    </main>
   );
 }

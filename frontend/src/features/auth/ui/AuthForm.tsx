@@ -24,12 +24,12 @@ export function AuthForm() {
   const { login } = useAuth();
 
   const [formData, setFormData] = useState<FormData>({
-    username: "12345",
-    password: "12345",
-    email: "12345@example.com",
-    confirmPassword: "12345",
-    firstName: "12345",
-    lastName: "12345",
+    username: "",
+    password: "",
+    email: "",
+    confirmPassword: "",
+    firstName: "",
+    lastName: "",
   });
 
   const [error, setError] = useState("");
@@ -90,6 +90,9 @@ export function AuthForm() {
       if (!response.token) {
         throw new Error("Сервер не вернул токен авторизации");
       }
+
+      localStorage.setItem("token", response.token);
+      localStorage.setItem("username", formData.username);
 
       login(response.token, formData.username);
       router.replace("/dashboard");
@@ -177,10 +180,10 @@ export function AuthForm() {
               </div>
 
               <div className={styles.field}>
-                <label htmlFor="firstNane">Имя</label>
+                <label htmlFor="firstName">Имя</label>
                 <input
-                  id="firstNane"
-                  name="firstNane"
+                  id="firstName"
+                  name="firstName"
                   type="text"
                   placeholder="Имя"
                   value={formData.firstName}

@@ -1,86 +1,141 @@
 .portfolio {
-    width: 100%;
-    min-width: 0;
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 32px 24px;
+    color: #111827;
+    font-family:
+        -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
 }
 
 .header {
     display: flex;
-    align-items: flex-start;
     justify-content: space-between;
-    gap: 24px;
-    margin-bottom: 28px;
+    align-items: flex-end;
+    margin-bottom: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid #e5e7eb;
 }
 
 .title {
-    margin: 0;
-    font-size: 28px;
+    margin: 0 0 4px;
+    font-size: 26px;
     font-weight: 700;
-    color: var(--foreground, #20242c);
+    color: #000000;
+    letter-spacing: -0.5px;
 }
 
 .subtitle {
-    margin: 8px 0 0;
-    color: #888;
+    margin: 0;
+    color: #6b7280;
     font-size: 14px;
 }
 
+/* Выбор счета */
 .accountSelect {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    min-width: 240px;
+    gap: 4px;
 
     label {
-        font-size: 13px;
-        font-weight: 600;
-        color: var(--foreground, #333);
+        font-size: 12px;
+        color: #6b7280;
+        font-weight: 500;
     }
 
     select {
-        width: 100%;
-        padding: 11px 14px;
-        border: 1px solid #ddd;
-        border-radius: 8px;
-        background: var(--background, #fff);
-        color: var(--foreground, #222);
-        font: inherit;
+        padding: 8px 12px;
+        border: 1px solid #d1d5db;
+        border-radius: 4px;
+        background: #ffffff;
+        color: #111827;
+        font-size: 13px;
+        font-weight: 500;
         outline: none;
+        cursor: pointer;
+        min-width: 240px;
+        font-family: inherit;
+        transition: border-color 0.15s;
 
         &:focus {
-            border-color: #4778e6;
+            border-color: #003087;
+            box-shadow: 0 0 0 1px #003087;
         }
+    }
+}
+
+.error,
+.success,
+.message {
+    padding: 12px 16px;
+    border-radius: 4px;
+    font-size: 13px;
+    margin-bottom: 16px;
+}
+
+.error {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #991b1b;
+}
+
+.success {
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    color: #166534;
+}
+
+.message {
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    color: #6b7280;
+    text-align: center;
+}
+
+.emptyState {
+    padding: 48px 24px;
+    text-align: center;
+    background: #f9fafb;
+    border: 1px dashed #d1d5db;
+    border-radius: 4px;
+    margin-bottom: 24px;
+
+    h2 {
+        margin: 0 0 8px;
+        font-size: 18px;
+        font-weight: 600;
+        color: #111827;
+    }
+
+    p {
+        margin: 0 0 20px;
+        color: #6b7280;
+        font-size: 14px;
     }
 }
 
 .actions {
     display: flex;
-    flex-wrap: wrap;
     gap: 12px;
-    margin-bottom: 28px;
+    margin-bottom: 24px;
 }
 
 .buyButton,
-.sellButton {
+.sellButton,
+.incomeButton,
+.openAccountButton {
+    padding: 10px 20px;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    transition:
+        background-color 0.15s,
+        border-color 0.15s;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    min-height: 44px;
-    padding: 12px 24px;
-    border: none;
-    border-radius: 8px;
-    color: white;
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    transition:
-        opacity 0.2s,
-        transform 0.2s;
-
-    &:hover:not(:disabled) {
-        opacity: 0.88;
-        transform: translateY(-1px);
-    }
+    gap: 6px;
 
     &:disabled {
         opacity: 0.5;
@@ -89,216 +144,205 @@
 }
 
 .buyButton {
-    background: #159957;
+    border: 1px solid #003087;
+    background: #003087;
+    color: #ffffff;
+
+    &:hover:not(:disabled) {
+        background: #002060;
+        border-color: #002060;
+    }
 }
 
 .sellButton {
-    background: #dc4545;
+    border: 1px solid #dc2626;
+    background: #ffffff;
+    color: #dc2626;
+
+    &:hover:not(:disabled) {
+        background: #fef2f2;
+    }
+}
+
+.incomeButton {
+    border: 1px solid #16a34a;
+    background: #ffffff;
+    color: #16a34a;
+
+    &:hover:not(:disabled) {
+        background: #f0fdf4;
+    }
+}
+
+.openAccountButton {
+    border: 1px solid #003087;
+    background: #003087;
+    color: #ffffff;
+
+    &:hover:not(:disabled) {
+        background: #002060;
+    }
 }
 
 .summary {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(3, 1fr);
     gap: 16px;
-    margin-bottom: 32px;
+    margin-bottom: 24px;
 }
 
 .summaryCard {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 22px;
-    border: 1px solid #e9e9e9;
-    border-radius: 12px;
-    background: var(--background, #fff);
+    padding: 16px 20px;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 4px;
 
     span {
-        color: #888;
-        font-size: 13px;
+        color: #6b7280;
+        font-size: 12px;
+        margin-bottom: 8px;
     }
 
     strong {
-        font-size: 23px;
+        font-size: 22px;
         font-weight: 700;
-        color: var(--foreground, #222);
+        color: #111827;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.2;
     }
 }
 
 .positive {
-    color: #159957 !important;
+    color: #16a34a !important;
 }
 
 .negative {
-    color: #dc4545 !important;
+    color: #dc2626 !important;
 }
 
 .tableContainer {
-    width: 100%;
-    padding: 24px;
-    border: 1px solid #e9e9e9;
-    border-radius: 12px;
-    background: var(--background, #fff);
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 4px;
+    padding: 20px;
 }
 
 .sectionTitle {
-    margin: 0 0 22px;
-    font-size: 19px;
-    font-weight: 700;
-    color: var(--foreground, #222);
+    margin: 0 0 16px;
+    font-size: 18px;
+    font-weight: 600;
+    color: #111827;
 }
 
 .tableScroll {
     width: 100%;
     overflow-x: auto;
+    border: 1px solid #e5e7eb;
+    border-radius: 4px;
 }
 
 .table {
     width: 100%;
     border-collapse: collapse;
+    text-align: left;
+    font-size: 13px;
     white-space: nowrap;
 
     th,
     td {
-        padding: 15px 14px;
-        text-align: left;
-        border-bottom: 1px solid #eee;
-        font-size: 13px;
+        padding: 12px 16px;
+        border-bottom: 1px solid #e5e7eb;
     }
 
     th {
-        color: #888;
+        background: #f9fafb;
+        color: #4b5563;
         font-weight: 600;
-        background: #fafafa;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        position: sticky;
+        top: 0;
+        border-bottom: 1px solid #d1d5db;
     }
 
     td {
-        color: var(--foreground, #333);
+        color: #111827;
+        font-variant-numeric: tabular-nums;
+    }
+
+    tbody tr {
+        transition: background-color 0.1s ease;
+
+        &:hover {
+            background: #f9fafb;
+        }
     }
 
     tbody tr:last-child td {
         border-bottom: none;
     }
-
-    tbody tr:hover {
-        background: rgb(0 0 0 / 2%);
-    }
 }
 
 .ticker {
     font-weight: 700;
+    color: #003087;
 }
-
-.message {
-    padding: 24px;
-    color: #888;
-    text-align: center;
-    font-size: 14px;
-}
-
-.emptyState {
-    padding: 48px 24px;
-    border: 1px dashed #ddd;
-    border-radius: 12px;
-    text-align: center;
-
-    h2 {
-        margin: 0 0 10px;
-        color: var(--foreground, #333);
-        font-size: 20px;
-    }
-
-    p {
-        margin: 0;
-        color: #888;
-        font-size: 14px;
-    }
-}
-
-.error {
-    margin-bottom: 20px;
-    padding: 14px 16px;
-    color: #bd3030;
-    background: #fff0f0;
-    border: 1px solid #ffdada;
-    border-radius: 8px;
-    font-size: 14px;
-}
-
-.success {
-    margin-bottom: 20px;
-    padding: 14px 16px;
-    color: #147a43;
-    background: #e9f8ef;
-    border: 1px solid #c9efd8;
-    border-radius: 8px;
-    font-size: 14px;
-}
-
-/* Модальные окна */
 
 .modalOverlay {
     position: fixed;
     inset: 0;
-    z-index: 1000;
+    background: rgba(17, 24, 39, 0.5);
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 20px;
-    overflow-y: auto;
-    background: rgb(0 0 0 / 60%);
-    backdrop-filter: blur(3px);
+    z-index: 100;
+    padding: 16px;
+    backdrop-filter: blur(2px);
 }
 
 .modal {
-    position: relative;
+    background: #ffffff;
+    border-radius: 6px;
     width: 100%;
     max-width: 480px;
+    padding: 24px;
+    position: relative;
+    box-shadow:
+        0 20px 25px -5px rgba(0, 0, 0, 0.1),
+        0 10px 10px -5px rgba(0, 0, 0, 0.04);
     max-height: 90vh;
     overflow-y: auto;
-    padding: 30px;
-    border: 1px solid #eee;
-    border-radius: 16px;
-    background: var(--background, #fff);
-    color: var(--foreground, #222);
-    box-shadow: 0 20px 60px rgb(0 0 0 / 20%);
-    animation: modalAppear 0.2s ease-out;
-}
-
-@keyframes modalAppear {
-    from {
-        opacity: 0;
-        transform: translateY(12px) scale(0.98);
-    }
-
-    to {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
+    border: 1px solid #e5e7eb;
 }
 
 .closeButton {
     position: absolute;
     top: 16px;
-    right: 18px;
-    width: 34px;
-    height: 34px;
+    right: 16px;
+    width: 28px;
+    height: 28px;
+    border: none;
+    background: transparent;
+    color: #6b7280;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    border: none;
-    border-radius: 8px;
-    background: transparent;
-    color: #888;
-    font-size: 27px;
-    cursor: pointer;
+    border-radius: 4px;
+    transition: background-color 0.15s;
 
-    &:hover:not(:disabled) {
-        background: #f1f1f1;
-        color: #222;
+    &:hover {
+        background: #f3f4f6;
+        color: #111827;
     }
 
     &:disabled {
-        opacity: 0.4;
+        opacity: 0.5;
         cursor: not-allowed;
     }
 }
@@ -306,237 +350,229 @@
 .modalHeader {
     display: flex;
     align-items: center;
-    gap: 14px;
-    margin-bottom: 24px;
+    gap: 12px;
+    margin-bottom: 20px;
+    padding-right: 32px;
 
     h2 {
-        margin: 0;
-        font-size: 21px;
-        font-weight: 700;
+        margin: 0 0 2px;
+        font-size: 18px;
+        font-weight: 600;
+        color: #111827;
     }
 
     p {
-        margin: 5px 0 0;
-        color: #888;
+        margin: 0;
         font-size: 13px;
+        color: #6b7280;
     }
 }
 
 .buyIcon,
 .sellIcon {
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
+    font-size: 20px;
+    font-weight: 700;
     flex-shrink: 0;
-    border-radius: 12px;
-    color: white;
-    font-size: 25px;
-    font-weight: 600;
 }
 
 .buyIcon {
-    background: #159957;
+    background: #eff6ff;
+    color: #003087;
 }
 
 .sellIcon {
-    background: #dc4545;
+    background: #fef2f2;
+    color: #dc2626;
 }
 
+.modalTitle {
+    margin: 0 0 20px;
+    font-size: 18px;
+    font-weight: 600;
+    color: #111827;
+    padding-right: 32px;
+}
+
+/* Блок с информацией о счёте внутри модалки */
 .tradeAccount {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 2px;
+    padding: 12px 16px;
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 4px;
     margin-bottom: 20px;
-    padding: 14px 16px;
-    border: 1px solid #eee;
-    border-radius: 10px;
-    background: #f8f9fb;
 
     span {
-        color: #888;
-        font-size: 12px;
+        font-size: 11px;
+        color: #6b7280;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        font-weight: 600;
     }
 
     strong {
-        color: #222;
         font-size: 14px;
-        overflow-wrap: anywhere;
+        color: #111827;
+        font-weight: 600;
     }
 
     small {
-        color: #888;
         font-size: 12px;
+        color: #6b7280;
+        font-variant-numeric: tabular-nums;
     }
 }
 
 .tradeForm {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 14px;
 
     label {
-        margin-top: 8px;
-        color: var(--foreground, #333);
-        font-size: 13px;
+        display: block;
+        font-size: 12px;
         font-weight: 600;
+        color: #374151;
+        margin-bottom: -8px;
     }
 
     input,
     select {
         width: 100%;
-        min-height: 44px;
-        padding: 11px 13px;
-        border: 1px solid #ddd;
-        border-radius: 8px;
-        background: var(--background, #fff);
-        color: var(--foreground, #222);
-        font: inherit;
+        padding: 10px 14px;
+        border: 1px solid #d1d5db;
+        border-radius: 4px;
+        font-size: 14px;
+        color: #111827;
+        background: #ffffff;
         outline: none;
-        box-sizing: border-box;
+        font-family: inherit;
+        transition:
+            border-color 0.15s,
+            box-shadow 0.15s;
 
         &:focus {
-            border-color: #4778e6;
-            box-shadow: 0 0 0 3px rgb(71 120 230 / 10%);
+            border-color: #003087;
+            box-shadow: 0 0 0 1px #003087;
         }
 
         &:disabled {
-            opacity: 0.6;
+            background: #f3f4f6;
+            color: #9ca3af;
             cursor: not-allowed;
+        }
+
+        &::placeholder {
+            color: #9ca3af;
         }
     }
 
-    button {
-        width: 100%;
-        margin-top: 14px;
+    input[type="number"] {
+        font-variant-numeric: tabular-nums;
     }
 }
 
+/* Блок доступного количества для продажи */
 .availableQuantity {
-    margin: 0;
-    padding: 10px 12px;
-    border-radius: 8px;
-    background: #f5f7fa;
-    color: #777;
-    font-size: 13px;
+    padding: 8px 12px;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 4px;
+    font-size: 12px;
+    color: #1e40af;
 
     strong {
-        color: #333;
+        font-weight: 700;
     }
 }
 
+/* Итоговые суммы */
 .tradeTotal {
     display: flex;
-    align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 11px 13px;
-    border-radius: 8px;
-    background: #f5f6f8;
-    color: #777;
+    align-items: center;
     font-size: 13px;
+    color: #4b5563;
+    padding: 4px 0;
 
     strong {
-        color: #333;
-        font-size: 14px;
+        color: #111827;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
     }
 }
 
 .finalTotal {
     display: flex;
-    align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    align-items: center;
+    padding: 14px 16px;
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 4px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #111827;
     margin-top: 4px;
-    padding: 16px;
-    border: 1px solid #dce8ff;
-    border-radius: 9px;
-    background: #f0f5ff;
-
-    span {
-        color: #555;
-        font-size: 14px;
-        font-weight: 600;
-    }
+    margin-bottom: 4px;
 
     strong {
-        color: #245cc5;
-        font-size: 19px;
+        font-size: 18px;
         font-weight: 700;
+        color: #003087;
+        font-variant-numeric: tabular-nums;
     }
 }
 
-/* Адаптация */
-
-@media (max-width: 900px) {
-    .summary {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+/* Кнопки отправки формы */
+.tradeForm button[type="submit"] {
+    width: 100%;
+    margin-top: 8px;
+    padding: 12px;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 768px) {
+    .portfolio {
+        padding: 16px;
+    }
+
     .header {
         flex-direction: column;
+        align-items: flex-start;
+        gap: 16px;
     }
 
-    .accountSelect {
-        width: 100%;
-        min-width: 0;
-    }
-
-    .summary {
-        grid-template-columns: 1fr;
-    }
-
-    .summaryCard {
-        padding: 18px;
-
-        strong {
-            font-size: 20px;
-        }
-    }
-
-    .tableContainer {
-        padding: 16px;
+    .accountSelect select {
+        min-width: 100%;
     }
 
     .actions {
         flex-direction: column;
     }
 
-    .actions button {
+    .buyButton,
+    .sellButton,
+    .incomeButton {
         width: 100%;
     }
 
-    .modalOverlay {
-        align-items: flex-start;
-        padding: 12px;
+    .summary {
+        grid-template-columns: 1fr;
     }
 
     .modal {
-        margin: auto 0;
-        padding: 24px 18px;
-        max-height: 95vh;
+        padding: 20px;
     }
 
-    .modalHeader h2 {
-        font-size: 18px;
-    }
-}
-
-.openAccountButton {
-    margin-top: 20px;
-    padding: 12px 24px;
-    border: none;
-    border-radius: 8px;
-    background: #2563eb;
-    color: #fff;
-    font-size: 15px;
-    font-weight: 600;
-    cursor: pointer;
-
-    &:hover {
-        background: #1d4ed8;
+    .modalHeader {
+        flex-wrap: wrap;
     }
 }

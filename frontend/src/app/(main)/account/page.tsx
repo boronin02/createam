@@ -1,48 +1,63 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { userApi } from "@/entities/user/api/userApi";
-import type { CurrentUser } from "@/entities/user/model/types";
+import type { User } from "@/entities/user/model/types";
 import styles from "./account.module.scss";
 
 export default function AccountPage() {
-  const [user, setUser] = useState<CurrentUser | null>(null);
+  const router = useRouter();
+
+  const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     const loadUser = async () => {
+      const token = localStorage.getItem("token");
+
+      if (!token) {
+        router.replace("/login");
+        return;
+      }
+
       try {
-        const token = localStorage.getItem("token");
-
-        if (!token) {
-          setError("Необходимо авторизоваться");
-          return;
-        }
-
         const data = await userApi.getMe(token);
         setUser(data);
       } catch (err) {
-        console.error("Ошибка загрузки профиля:", err);
-        setError("Не удалось загрузить данные профиля");
+        console.error("Не удалось загрузить профиль:", err);
+        setError("Не удалось загрузить данные профиля.");
+
+        // Если сервер вернул 401, токен больше не действителен.
+        // Остальные ошибки не должны автоматически разлогинивать пользователя.
+        const status = (err as { response?: { status?: number } })?.response
+          ?.status;
+
+        if (status === 401) {
+          localStorage.removeItem("token");
+          router.replace("/login");
+        }
       } finally {
         setLoading(false);
       }
     };
 
     loadUser();
-  }, []);
+  }, [router]);
 
-  const fullName = user
-    ? [user.last_name, user.first_name, user.middle_name]
-        .filter(Boolean)
-        .join(" ")
-    : "";
+  const handleLogout = () => {
+    localStorage.removeItem("token");
+    router.replace("/login");
+  };
 
   if (loading) {
     return (
       <main className={styles.page}>
-        <p className={styles.message}>Загрузка профиля...</p>
+        <div className={styles.container}>
+          <p className={styles.message}>Загрузка профиля...</p>
+        </div>
       </main>
     );
   }
@@ -50,41 +65,79 @@ export default function AccountPage() {
   if (error || !user) {
     return (
       <main className={styles.page}>
-        <div className={styles.error}>{error || "Профиль не найден"}</div>
+        <div className={styles.container}>
+          <div className={styles.error}>
+            {error || "Данные пользователя не найдены."}
+          </div>
+        </div>
       </main>
     );
   }
 
+  const fullName = [user.first_name, user.middle_name, user.last_name]
+    .filter(Boolean)
+    .join(" ");
+
+  const initials =
+    `${user.first_name?.[0] ?? ""}${user.last_name?.[0] ?? ""}`.toUpperCase();
+
   return (
     <main className={styles.page}>
       <div className={styles.container}>
-        <div className={styles.header}>
-          <div className={styles.avatar}>
-            {user.first_name?.[0]?.toUpperCase() || "П"}
+        <header className={styles.header}>
+          <div className={styles.avatar}>{initials || "U"}</div>
+
+          <div className={styles.headerInfo}>
+            <span className={styles.eyebrow}>ЛИЧНЫЙ КАБИНЕТ</span>
+            <h1 className={styles.title}>{fullName || user.username}</h1>
+            <p className={styles.subtitle}>Управление профилем и настройками</p>
           </div>
 
-          <div>
-            <h1 className={styles.title}>Профиль</h1>
-          </div>
-        </div>
+          <button className={styles.logoutButton} onClick={handleLogout}>
+            Выйти
+          </button>
+        </header>
 
         <section className={styles.card}>
-          <h2 className={styles.sectionTitle}>Личные данные</h2>
+          <div className={styles.sectionHeader}>
+            <div>
+              <h2 className={styles.sectionTitle}>Личная информация</h2>
+              <p className={styles.sectionDescription}>
+                Данные вашей учётной записи
+              </p>
+            </div>
+          </div>
 
           <div className={styles.infoGrid}>
             <div className={styles.infoItem}>
-              <span className={styles.label}>ФИО</span>
-              <span className={styles.value}>{fullName || "Не указано"}</span>
+              <span className={styles.label}>Имя</span>
+              <span className={styles.value}>
+                {user.first_name || "Не указано"}
+              </span>
             </div>
 
             <div className={styles.infoItem}>
-              <span className={styles.label}>Логин</span>
+              <span className={styles.label}>Фамилия</span>
+              <span className={styles.value}>
+                {user.last_name || "Не указана"}
+              </span>
+            </div>
+
+            <div className={styles.infoItem}>
+              <span className={styles.label}>Отчество</span>
+              <span className={styles.value}>
+                {user.middle_name || "Не указано"}
+              </span>
+            </div>
+
+            <div className={styles.infoItem}>
+              <span className={styles.label}>Имя пользователя</span>
               <span className={styles.value}>{user.username}</span>
             </div>
 
             <div className={styles.infoItem}>
-              <span className={styles.label}>Email</span>
-              <span className={styles.value}>{user.email || "Не указан"}</span>
+              <span className={styles.label}>Электронная почта</span>
+              <span className={styles.value}>{user.email}</span>
             </div>
 
             <div className={styles.infoItem}>
@@ -96,16 +149,35 @@ export default function AccountPage() {
               <span className={styles.label}>ИНН</span>
               <span className={styles.value}>{user.inn || "Не указан"}</span>
             </div>
+
+            <div className={styles.infoItem}>
+              <span className={styles.label}>ID инвестора</span>
+              <span className={styles.value}>{user.id_investor}</span>
+            </div>
           </div>
         </section>
 
         <section className={styles.card}>
-          <h2 className={styles.sectionTitle}>Информация аккаунта</h2>
-
-          <div className={styles.infoItem}>
-            <span className={styles.label}>ID инвестора</span>
-            <span className={styles.value}>{user.id_investor}</span>
+          <div className={styles.sectionHeader}>
+            <div>
+              <h2 className={styles.sectionTitle}>Управление инвестициями</h2>
+              <p className={styles.sectionDescription}>
+                Перейдите к управлению своими счетами
+              </p>
+            </div>
           </div>
+
+          <Link
+            href="/accounts"
+            className={styles.primaryButton}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              textDecoration: "none",
+            }}
+          >
+            Мои инвестиционные счета
+          </Link>
         </section>
       </div>
     </main>

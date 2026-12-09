@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { securityApi } from "@/entities/security/api/securityApi";
 import type {
   Security,
@@ -10,6 +10,7 @@ import styles from "./securities.module.scss";
 
 type SyncAction = "all" | "market" | "bonds";
 type FilterType = "Все" | "Акции" | "ETF" | "Облигации";
+type Period = "1d" | "1w" | "1m" | "1y" | "5y";
 
 const formatPrice = (value: number, currency = "RUB") =>
   new Intl.NumberFormat("ru-RU", {
@@ -21,16 +22,63 @@ const formatPrice = (value: number, currency = "RUB") =>
 const formatNumber = (value: number) =>
   new Intl.NumberFormat("ru-RU").format(value ?? 0);
 
+// Форматирование даты для тултипа и подписей
+const formatDateLabel = (value: string) => {
+  if (!value) return "";
+  // Если есть время (например, "2026-12-08 10:00:00"), показываем дату и время
+  if (value.includes(" ")) {
+    const [datePart, timePart] = value.split(" ");
+    const [year, month, day] = datePart.split("-");
+    const [hour, minute] = timePart.split(":");
+    return `${day}.${month}.${year} ${hour}:${minute}`;
+  }
+  // Если только дата, показываем её
+  const [year, month, day] = value.split("-");
+  return `${day}.${month}.${year}`;
+};
+
 const getToken = () =>
   typeof window !== "undefined" ? localStorage.getItem("token") : null;
 
 const getSecurityCategory = (typeName: string): FilterType => {
   const type = (typeName || "").toLowerCase();
-
   if (type.includes("облигац")) return "Облигации";
   if (type.includes("etf") || type.includes("пиф")) return "ETF";
   return "Акции";
 };
+
+// Конфигурация периодов с интервалами MOEX
+const PERIODS: {
+  key: Period;
+  label: string;
+  days: number;
+  interval: string;
+}[] = [
+  { key: "1d", label: "1 день", days: 1, interval: "1" }, // Часовые свечи
+  { key: "1w", label: "Неделя", days: 7, interval: "60" }, // Часовые (60 мин)
+  { key: "1m", label: "Месяц", days: 30, interval: "24" }, // Дневные
+  { key: "1y", label: "Год", days: 365, interval: "7" }, // Недельные
+  { key: "5y", label: "5 лет", days: 365 * 5, interval: "31" }, // Месячные
+];
+
+const isoDate = (d: Date) => d.toISOString().slice(0, 10);
+
+const periodRange = (period: Period) => {
+  const p = PERIODS.find((x) => x.key === period)!;
+  const till = new Date();
+  const from = new Date();
+
+  if (period === "1d") {
+    // Для "1 дня" берем вчерашний день, чтобы захватить полный торговый день
+    from.setDate(from.getDate() - 1);
+  } else {
+    from.setDate(from.getDate() - p.days);
+  }
+
+  return { from: isoDate(from), till: isoDate(till) };
+};
+
+const PAGE_SIZE = 10; // Количество бумаг для отображения за один раз
 
 export default function SecuritiesPage() {
   const [securities, setSecurities] = useState<Security[]>([]);
@@ -41,9 +89,10 @@ export default function SecuritiesPage() {
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<FilterType>("Все");
-  const [from, setFrom] = useState("");
-  const [till, setTill] = useState("");
-  const [interval, setInterval] = useState("24");
+  const [period, setPeriod] = useState<Period>("1d");
+
+  // Сколько бумаг показывать
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const [loading, setLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -52,22 +101,28 @@ export default function SecuritiesPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  // Сброс пагинации при изменении поиска или фильтра
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [search, filter]);
+
   const loadSecurities = useCallback(async () => {
     const token = getToken();
-
     if (!token) {
+      setSecurities([]);
       setError("Войди в аккаунт, чтобы загрузить каталог ценных бумаг.");
       setLoading(false);
       return;
     }
-
     try {
+      setLoading(true);
       setError("");
       const data = await securityApi.getAll(token);
       setSecurities(data);
     } catch (err) {
       console.error("Ошибка загрузки бумаг:", err);
       setError("Не удалось загрузить бумаги. Проверь авторизацию.");
+      setSecurities([]);
     } finally {
       setLoading(false);
     }
@@ -77,68 +132,135 @@ export default function SecuritiesPage() {
     void loadSecurities();
   }, [loadSecurities]);
 
-  const statistics = useMemo(() => {
-    const stocks = securities.filter(
-      (item) => getSecurityCategory(item.typeName) === "Акции",
-    ).length;
-
-    const etfs = securities.filter(
-      (item) => getSecurityCategory(item.typeName) === "ETF",
-    ).length;
-
-    const bonds = securities.filter(
-      (item) => getSecurityCategory(item.typeName) === "Облигации",
-    ).length;
-
-    return { stocks, etfs, bonds };
-  }, [securities]);
-
-  const filteredSecurities = useMemo(() => {
-    const query = search.trim().toLowerCase();
-
-    return securities.filter((security) => {
-      const matchesSearch =
-        !query ||
-        [
-          security.ticker,
-          security.name,
-          security.isin,
-          security.issuerName,
-          security.typeName,
-        ]
-          .filter(Boolean)
-          .some((value) => value.toLowerCase().includes(query));
-
-      const matchesFilter =
-        filter === "Все" || getSecurityCategory(security.typeName) === filter;
-
-      return matchesSearch && matchesFilter;
-    });
-  }, [securities, search, filter]);
-
-  const handleSync = async (action: SyncAction) => {
+  const loadHistory = useCallback(async (security: Security, p: Period) => {
     const token = getToken();
+    if (!token) return;
 
+    const { from, till } = periodRange(p);
+    const periodConfig = PERIODS.find((x) => x.key === p)!;
+
+    try {
+      setHistoryLoading(true);
+      setHistory([]);
+      const data = await securityApi.getHistory(security.ticker, token, {
+        from,
+        till,
+        interval: periodConfig.interval,
+      });
+      setHistory(data);
+    } catch (err) {
+      console.error("Ошибка истории:", err);
+      setError("Не удалось загрузить историю котировок.");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  const handleSelectSecurity = async (security: Security) => {
+    const token = getToken();
     if (!token) {
       setError("Необходимо авторизоваться.");
       return;
     }
 
+    // Если кликнули на уже открытую бумагу — закрываем её
+    if (selectedSecurity?.idSecurity === security.idSecurity) {
+      setSelectedSecurity(null);
+      setHistory([]);
+      return;
+    }
+
+    setSelectedSecurity(security);
+    setHistory([]);
+    setPeriod("1d"); // По умолчанию открываем 1 день
+    setError("");
+    setHistoryLoading(true);
+
+    const { from, till } = periodRange("1d");
+    const periodConfig = PERIODS.find((x) => x.key === "1d")!;
+
+    try {
+      const [details, historyData] = await Promise.all([
+        securityApi.getByTicker(security.ticker, token),
+        securityApi.getHistory(security.ticker, token, {
+          from,
+          till,
+          interval: periodConfig.interval,
+        }),
+      ]);
+      setSelectedSecurity(details);
+      setHistory(historyData);
+    } catch (err) {
+      console.error("Ошибка загрузки бумаги:", err);
+      setError(`Не удалось загрузить данные ${security.ticker}.`);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const handlePeriodChange = async (p: Period) => {
+    setPeriod(p);
+    if (selectedSecurity) {
+      await loadHistory(selectedSecurity, p);
+    }
+  };
+
+  const closeDetails = () => {
+    setSelectedSecurity(null);
+    setHistory([]);
+  };
+
+  const statistics = useMemo(() => {
+    const stocks = securities.filter(
+      (i) => getSecurityCategory(i.typeName) === "Акции",
+    ).length;
+    const etfs = securities.filter(
+      (i) => getSecurityCategory(i.typeName) === "ETF",
+    ).length;
+    const bonds = securities.filter(
+      (i) => getSecurityCategory(i.typeName) === "Облигации",
+    ).length;
+    return { stocks, etfs, bonds };
+  }, [securities]);
+
+  const filteredSecurities = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return securities.filter((s) => {
+      const matchesSearch =
+        !query ||
+        [s.ticker, s.name, s.isin, s.issuerName, s.typeName]
+          .filter(Boolean)
+          .some((v) => v.toLowerCase().includes(query));
+      const matchesFilter =
+        filter === "Все" || getSecurityCategory(s.typeName) === filter;
+      return matchesSearch && matchesFilter;
+    });
+  }, [securities, search, filter]);
+
+  // Берем только видимое количество бумаг
+  const visibleSecurities = useMemo(() => {
+    return filteredSecurities.slice(0, visibleCount);
+  }, [filteredSecurities, visibleCount]);
+
+  const hasMore = visibleCount < filteredSecurities.length;
+
+  const handleShowMore = () => {
+    setVisibleCount((prev) => prev + PAGE_SIZE);
+  };
+
+  const handleSync = async (action: SyncAction) => {
+    const token = getToken();
+    if (!token) return setError("Необходимо авторизоваться.");
     try {
       setSyncing(action);
       setError("");
       setMessage("");
-
-      let result: string;
-
-      if (action === "market") {
-        result = await securityApi.syncMarket(token);
-      } else if (action === "bonds") {
-        result = await securityApi.syncBonds(token);
-      } else {
-        result = await securityApi.sync(token);
-      }
-
+      const result =
+        action === "market"
+          ? await securityApi.syncMarket(token)
+          : action === "bonds"
+            ? await securityApi.syncBonds(token)
+            : await securityApi.sync(token);
       setMessage(result);
       await loadSecurities();
     } catch (err) {
@@ -149,201 +271,48 @@ export default function SecuritiesPage() {
     }
   };
 
-  const handleSelectSecurity = async (security: Security) => {
-    const token = getToken();
-
-    if (!token) {
-      setError("Необходимо авторизоваться.");
-      return;
-    }
-
-    setSelectedSecurity(security);
-    setHistory([]);
-    setHistoryLoading(true);
-    setError("");
-
-    try {
-      const details = await securityApi.getByTicker(security.ticker, token);
-      setSelectedSecurity(details);
-    } catch (err) {
-      console.error("Ошибка загрузки бумаги:", err);
-      setError(`Не удалось загрузить данные ${security.ticker}.`);
-    } finally {
-      setHistoryLoading(false);
-    }
-  };
-
-  const handleLoadHistory = async () => {
-    if (!selectedSecurity) return;
-
-    const token = getToken();
-
-    if (!token) {
-      setError("Необходимо авторизоваться.");
-      return;
-    }
-
-    if (from && till && from > till) {
-      setError("Начальная дата не может быть позже конечной.");
-      return;
-    }
-
-    try {
-      setHistoryLoading(true);
-      setError("");
-
-      const data = await securityApi.getHistory(
-        selectedSecurity.ticker,
-        token,
-        {
-          from: from || undefined,
-          till: till || undefined,
-          interval: interval || undefined,
-        },
-      );
-
-      setHistory(data);
-    } catch (err) {
-      console.error("Ошибка истории:", err);
-      setError("Не удалось загрузить историю котировок.");
-    } finally {
-      setHistoryLoading(false);
-    }
-  };
-
-  const closeDetails = () => {
-    setSelectedSecurity(null);
-    setHistory([]);
-    setFrom("");
-    setTill("");
-    setInterval("24");
-  };
-
-  const chartPoints = useMemo(() => {
-    if (!history.length) return [];
-
-    return history.filter((item) => Number.isFinite(item.close)).slice(-40);
-  }, [history]);
-
-  const chartMin = chartPoints.length
-    ? Math.min(...chartPoints.map((item) => item.low))
-    : 0;
-
-  const chartMax = chartPoints.length
-    ? Math.max(...chartPoints.map((item) => item.high))
-    : 0;
-
-  const chartRange = chartMax - chartMin || 1;
-
-  const chartLine = chartPoints
-    .map((item, index) => {
-      const x =
-        chartPoints.length === 1
-          ? 50
-          : (index / (chartPoints.length - 1)) * 100;
-
-      const y = 100 - ((item.close - chartMin) / chartRange) * 85 - 7;
-
-      return `${x},${y}`;
-    })
-    .join(" ");
-
   return (
     <main className={styles.page}>
       <div className={styles.container}>
         <header className={styles.header}>
           <div>
-            <span className={styles.eyebrow}>ИНВЕСТИЦИОННЫЙ ПОРТФЕЛЬ</span>
             <h1 className={styles.title}>Ценные бумаги</h1>
-            <p className={styles.subtitle}>
-              Каталог финансовых инструментов и рыночных котировок
-            </p>
           </div>
-
-          <button
-            className={styles.refreshButton}
-            onClick={() => void loadSecurities()}
-            disabled={loading}
-          >
-            ↻ Обновить данные
-          </button>
         </header>
 
         {error && <div className={styles.errorMessage}>{error}</div>}
-
         {message && <div className={styles.successMessage}>{message}</div>}
 
         <section className={styles.statsGrid}>
           <article className={styles.statCard}>
             <span>Всего инструментов</span>
             <strong>{formatNumber(securities.length)}</strong>
-            <small>В базе данных</small>
           </article>
-
           <article className={styles.statCard}>
             <span>Акции</span>
             <strong>{formatNumber(statistics.stocks)}</strong>
-            <small>Долевые инструменты</small>
           </article>
-
           <article className={styles.statCard}>
             <span>ETF</span>
             <strong>{formatNumber(statistics.etfs)}</strong>
-            <small>Биржевые фонды</small>
           </article>
-
           <article className={styles.statCard}>
             <span>Облигации</span>
             <strong>{formatNumber(statistics.bonds)}</strong>
-            <small>Долговые инструменты</small>
           </article>
-        </section>
-
-        <section className={styles.syncPanel}>
-          <div>
-            <h2>Обновление котировок</h2>
-            <p>Синхронизация каталога с Московской биржей</p>
-          </div>
-
-          <div className={styles.syncButtons}>
-            <button
-              className={styles.primaryButton}
-              onClick={() => void handleSync("all")}
-              disabled={syncing !== null}
-            >
-              {syncing === "all" ? "Обновление..." : "Синхронизировать всё"}
-            </button>
-
-            <button
-              className={styles.secondaryButton}
-              onClick={() => void handleSync("market")}
-              disabled={syncing !== null}
-            >
-              {syncing === "market" ? "Загрузка..." : "Акции и ETF"}
-            </button>
-
-            <button
-              className={styles.secondaryButton}
-              onClick={() => void handleSync("bonds")}
-              disabled={syncing !== null}
-            >
-              {syncing === "bonds" ? "Загрузка..." : "Облигации"}
-            </button>
-          </div>
         </section>
 
         <section className={styles.catalogPanel}>
           <div className={styles.catalogHeader}>
             <div>
               <h2>Каталог инструментов</h2>
-              <p>Найдено инструментов: {filteredSecurities.length}</p>
             </div>
           </div>
 
           <input
             className={styles.searchInput}
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(e) => setSearch(e.target.value)}
             placeholder="Поиск по тикеру, названию, ISIN или эмитенту..."
           />
 
@@ -375,272 +344,463 @@ export default function SecuritiesPage() {
               </p>
             </div>
           ) : (
-            <div className={styles.tableWrapper}>
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    <th>Инструмент</th>
-                    <th>Тип</th>
-                    <th>Цена</th>
-                    <th>Изменение</th>
-                    <th>Эмитент</th>
-                    <th></th>
-                  </tr>
-                </thead>
+            <>
+              <div className={styles.tableWrapper}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Инструмент</th>
+                      <th>Тип</th>
+                      <th>Цена</th>
+                      <th>Изменение</th>
+                      <th>Эмитент</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleSecurities.map((security) => {
+                      const category = getSecurityCategory(security.typeName);
+                      const isSelected =
+                        selectedSecurity?.idSecurity === security.idSecurity;
 
-                <tbody>
-                  {filteredSecurities.map((security) => {
-                    const category = getSecurityCategory(security.typeName);
+                      return (
+                        <SecurityRow
+                          key={security.idSecurity}
+                          security={security}
+                          category={category}
+                          isSelected={isSelected}
+                          onSelect={() => void handleSelectSecurity(security)}
+                          history={history}
+                          historyLoading={historyLoading}
+                          period={period}
+                          onPeriodChange={handlePeriodChange}
+                          onClose={closeDetails}
+                        />
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
 
-                    return (
-                      <tr key={security.idSecurity}>
-                        <td>
-                          <div className={styles.instrument}>
-                            <strong>{security.ticker}</strong>
-                            <span>{security.name}</span>
-                          </div>
-                        </td>
-
-                        <td>
-                          <span className={styles.typeBadge}>{category}</span>
-                        </td>
-
-                        <td className={styles.price}>
-                          {formatPrice(
-                            security.currentPrice,
-                            security.currencyCode,
-                          )}
-                        </td>
-
-                        <td>
-                          <span
-                            className={
-                              security.dailyChangePercent > 0
-                                ? styles.positive
-                                : security.dailyChangePercent < 0
-                                  ? styles.negative
-                                  : styles.neutral
-                            }
-                          >
-                            {security.dailyChangePercent > 0 ? "+" : ""}
-                            {security.dailyChangePercent}%
-                          </span>
-                        </td>
-
-                        <td className={styles.issuer}>
-                          {security.issuerName || "—"}
-                        </td>
-
-                        <td>
-                          <button
-                            className={styles.detailsButton}
-                            onClick={() => void handleSelectSecurity(security)}
-                          >
-                            Открыть →
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+              {/* Кнопка "Показать ещё" */}
+              {hasMore && (
+                <div className={styles.showMoreWrapper}>
+                  <button
+                    className={styles.showMoreButton}
+                    onClick={handleShowMore}
+                  >
+                    Показать ещё{" "}
+                    {Math.min(
+                      PAGE_SIZE,
+                      filteredSecurities.length - visibleCount,
+                    )}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
+      </div>
+    </main>
+  );
+}
 
-        {selectedSecurity && (
-          <section className={styles.detailsPanel}>
-            <div className={styles.detailsHeader}>
-              <div>
-                <span className={styles.eyebrow}>
-                  ИНФОРМАЦИЯ ОБ ИНСТРУМЕНТЕ
-                </span>
-                <h2>{selectedSecurity.name}</h2>
-                <p>
-                  {selectedSecurity.ticker} · {selectedSecurity.isin}
-                </p>
-              </div>
+function SecurityRow({
+  security,
+  category,
+  isSelected,
+  onSelect,
+  history,
+  historyLoading,
+  period,
+  onPeriodChange,
+  onClose,
+}: {
+  security: Security;
+  category: string;
+  isSelected: boolean;
+  onSelect: () => void;
+  history: SecurityHistoryItem[];
+  historyLoading: boolean;
+  period: Period;
+  onPeriodChange: (p: Period) => void;
+  onClose: () => void;
+}) {
+  return (
+    <>
+      <tr
+        onClick={onSelect}
+        className={isSelected ? styles.rowActive : ""}
+        style={{ cursor: "pointer" }}
+      >
+        <td>
+          <div className={styles.instrument}>
+            <strong>{security.ticker}</strong>
+            <span>{security.name}</span>
+          </div>
+        </td>
+        <td>
+          <span className={styles.typeBadge}>{category}</span>
+        </td>
+        <td className={styles.price}>
+          {formatPrice(security.currentPrice, security.currencyCode)}
+        </td>
+        <td>
+          <span
+            className={
+              security.dailyChangePercent > 0
+                ? styles.positive
+                : security.dailyChangePercent < 0
+                  ? styles.negative
+                  : styles.neutral
+            }
+          >
+            {security.dailyChangePercent > 0 ? "+" : ""}
+            {security.dailyChangePercent.toFixed(2)}%
+          </span>
+        </td>
+        <td className={styles.issuer}>{security.issuerName || "—"}</td>
+        <td>
+          <span className={styles.detailsButton}>
+            {isSelected ? "Свернуть ↑" : "Открыть →"}
+          </span>
+        </td>
+      </tr>
 
-              <button className={styles.closeButton} onClick={closeDetails}>
-                Закрыть
-              </button>
+      {/* Если бумага выбрана — рендерим детали прямо под её строкой */}
+      {isSelected && (
+        <tr>
+          <td colSpan={6} className={styles.detailsCell}>
+            <SecurityDetails
+              security={security}
+              history={history}
+              historyLoading={historyLoading}
+              period={period}
+              onPeriodChange={onPeriodChange}
+              onClose={onClose}
+            />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function SecurityDetails({
+  security,
+  history,
+  historyLoading,
+  period,
+  onPeriodChange,
+  onClose,
+}: {
+  security: Security;
+  history: SecurityHistoryItem[];
+  historyLoading: boolean;
+  period: Period;
+  onPeriodChange: (p: Period) => void;
+  onClose: () => void;
+}) {
+  // Состояние для хранения точки, на которую наведена мышь
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const chartRef = useRef<HTMLDivElement>(null);
+
+  const points = useMemo(
+    () => history.filter((i) => Number.isFinite(i.close)),
+    [history],
+  );
+
+  // Сброс наведения при смене периода или бумаги
+  useEffect(() => {
+    setHoverIndex(null);
+  }, [period, security.ticker]);
+
+  const closes = points.map((p) => p.close);
+  const min = closes.length ? Math.min(...closes) : 0;
+  const max = closes.length ? Math.max(...closes) : 0;
+  const padding = (max - min) * 0.08 || max * 0.01 || 1;
+  const yMin = min - padding;
+  const yMax = max + padding;
+  const range = yMax - yMin || 1;
+
+  const W = 100;
+  const H = 100;
+  const last = points[points.length - 1]?.close ?? 0;
+  const lastY = H - ((last - yMin) / range) * H;
+
+  const line = points
+    .map((p, i) => {
+      const x = points.length === 1 ? W / 2 : (i / (points.length - 1)) * W;
+      const y = H - ((p.close - yMin) / range) * H;
+      return `${x},${y}`;
+    })
+    .join(" ");
+
+  const area = points.length
+    ? `0,${H} ` +
+      points
+        .map((p, i) => {
+          const x = points.length === 1 ? W / 2 : (i / (points.length - 1)) * W;
+          const y = H - ((p.close - yMin) / range) * H;
+          return `${x},${y}`;
+        })
+        .join(" ") +
+      ` ${W},${H}`
+    : "";
+
+  const isPositive = security.dailyChangePercent >= 0;
+  const priceLabel = formatPrice(
+    last || security.currentPrice,
+    security.currencyCode,
+  );
+
+  // --- Логика обработки наведения мыши ---
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!chartRef.current || points.length === 0) return;
+
+    const rect = chartRef.current.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    // Вычисляем процент от левого края
+    const percent = Math.max(0, Math.min(1, x / rect.width));
+
+    // Находим ближайший индекс
+    const index = Math.round(percent * (points.length - 1));
+    setHoverIndex(index);
+  };
+
+  const handleMouseLeave = () => {
+    setHoverIndex(null);
+  };
+
+  // Данные для тултипа
+  const hoveredPoint = hoverIndex !== null ? points[hoverIndex] : null;
+  const hoverX =
+    hoverIndex !== null
+      ? (hoverIndex / Math.max(1, points.length - 1)) * 100
+      : 0;
+  const hoverY = hoveredPoint
+    ? H - ((hoveredPoint.close - yMin) / range) * H
+    : 0;
+
+  return (
+    <div className={styles.expandedContent}>
+      <div className={styles.instrumentCard}>
+        <div className={styles.instrumentHead}>
+          <div className={styles.logo}>{security.ticker.slice(0, 2)}</div>
+          <div>
+            <div className={styles.instrumentMeta}>
+              <span>{security.ticker}</span>
+              <span className={styles.dot}>•</span>
+              <span>{security.isin}</span>
+            </div>
+            <h2 className={styles.instrumentName}>{security.name}</h2>
+          </div>
+          <button className={styles.closeButton} onClick={onClose}>
+            Закрыть
+          </button>
+        </div>
+
+        <p className={styles.instrumentDesc}>
+          Цена {security.typeName.toLowerCase()} {security.name} на сегодня{" "}
+          {new Date().toLocaleDateString("ru-RU")} составляет{" "}
+          <strong>
+            {formatPrice(security.currentPrice, security.currencyCode)}
+          </strong>
+          . Изменение за день:{" "}
+          <span className={isPositive ? styles.positive : styles.negative}>
+            {security.dailyChangePercent > 0 ? "+" : ""}
+            {security.dailyChangePercent.toFixed(2)}%
+          </span>{" "}
+          ({formatPrice(security.dailyChangeRub, security.currencyCode)}).
+        </p>
+
+        <div className={styles.instrumentStats}>
+          <div>
+            <span>Изменение за день</span>
+            <strong className={isPositive ? styles.positive : styles.negative}>
+              {security.dailyChangePercent > 0 ? "+" : ""}
+              {security.dailyChangePercent.toFixed(2)}%
+            </strong>
+          </div>
+          <div>
+            <span>Эмитент</span>
+            <strong>{security.issuerName || "—"}</strong>
+          </div>
+          <div>
+            <span>Тип</span>
+            <strong>{security.typeName}</strong>
+          </div>
+          <div>
+            <span>Валюта</span>
+            <strong>{security.currencyCode}</strong>
+          </div>
+        </div>
+      </div>
+
+      {/* --- График --- */}
+      <div className={styles.chartSection}>
+        <div className={styles.chartTitleRow}>
+          <h2 className={styles.chartTitle}>
+            График стоимости {security.typeName.toLowerCase()}{" "}
+            {security.name.split(" ")[0]}
+          </h2>
+        </div>
+
+        <div className={styles.periodTabs}>
+          {PERIODS.map((p) => (
+            <button
+              key={p.key}
+              className={
+                period === p.key ? styles.periodActive : styles.periodButton
+              }
+              onClick={() => onPeriodChange(p.key)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        {historyLoading ? (
+          <div className={styles.emptyState}>Загрузка графика...</div>
+        ) : points.length === 0 ? (
+          <div className={styles.emptyState}>
+            Нет данных за выбранный период.
+          </div>
+        ) : (
+          <div className={styles.chartWrap}>
+            {/* Y-ось */}
+            <div className={styles.yAxis}>
+              {[0, 1, 2, 3, 4].map((i) => {
+                const value = yMax - (i / 4) * range;
+                return (
+                  <span key={i}>
+                    {formatPrice(value, security.currencyCode)}
+                  </span>
+                );
+              })}
             </div>
 
-            <div className={styles.detailsGrid}>
-              <div>
-                <span>Текущая цена</span>
-                <strong>
-                  {formatPrice(
-                    selectedSecurity.currentPrice,
-                    selectedSecurity.currencyCode,
-                  )}
-                </strong>
-              </div>
+            <div
+              className={styles.chartBody}
+              ref={chartRef}
+              onMouseMove={handleMouseMove}
+              onMouseLeave={handleMouseLeave}
+            >
+              <svg
+                viewBox={`0 0 ${W} ${H}`}
+                preserveAspectRatio="none"
+                className={styles.chartSvg}
+                role="img"
+                aria-label="График цены"
+              >
+                {/* Горизонтальные линии сетки */}
+                {[0, 25, 50, 75, 100].map((y) => (
+                  <line
+                    key={y}
+                    x1="0"
+                    y1={y}
+                    x2={W}
+                    y2={y}
+                    className={styles.gridLine}
+                  />
+                ))}
 
-              <div>
-                <span>Изменение в рублях</span>
-                <strong>
-                  {formatPrice(
-                    selectedSecurity.dailyChangeRub,
-                    selectedSecurity.currencyCode,
-                  )}
-                </strong>
-              </div>
+                {/* Заливка под линией */}
+                <polygon points={area} className={styles.chartArea} />
 
-              <div>
-                <span>Изменение за день</span>
-                <strong
-                  className={
-                    selectedSecurity.dailyChangePercent >= 0
-                      ? styles.positive
-                      : styles.negative
-                  }
+                {/* Линия цены */}
+                <polyline points={line} className={styles.chartLine} />
+
+                {/* Dashed-линия текущей цены */}
+                <line
+                  x1="0"
+                  y1={lastY}
+                  x2={W}
+                  y2={lastY}
+                  className={styles.currentPriceLine}
+                />
+
+                {/* Crosshair (вертикальная линия и точка при наведении) */}
+                {hoveredPoint && (
+                  <>
+                    <line
+                      x1={hoverX}
+                      y1={0}
+                      x2={hoverX}
+                      y2={H}
+                      className={styles.crosshairLine}
+                    />
+                    <circle
+                      cx={hoverX}
+                      cy={hoverY}
+                      r="1.5"
+                      className={styles.crosshairDot}
+                    />
+                  </>
+                )}
+              </svg>
+
+              {/* Метка текущей цены справа */}
+              {!hoveredPoint && (
+                <div
+                  className={styles.currentPriceLabel}
+                  style={{ top: `calc(${(lastY / H) * 100}% - 10px)` }}
                 >
-                  {selectedSecurity.dailyChangePercent > 0 ? "+" : ""}
-                  {selectedSecurity.dailyChangePercent}%
-                </strong>
-              </div>
-
-              <div>
-                <span>Эмитент</span>
-                <strong>{selectedSecurity.issuerName || "Не указан"}</strong>
-              </div>
-            </div>
-
-            <div className={styles.historySection}>
-              <div className={styles.historyHeader}>
-                <div>
-                  <h3>История котировок</h3>
-                  <p>Исторические цены выбранного инструмента</p>
+                  {priceLabel}
                 </div>
-              </div>
+              )}
 
-              <div className={styles.historyFilters}>
-                <label>
-                  Начало периода
-                  <input
-                    type="date"
-                    value={from}
-                    onChange={(event) => setFrom(event.target.value)}
-                  />
-                </label>
-
-                <label>
-                  Конец периода
-                  <input
-                    type="date"
-                    value={till}
-                    onChange={(event) => setTill(event.target.value)}
-                  />
-                </label>
-
-                <label>
-                  Интервал MOEX
-                  <input
-                    value={interval}
-                    onChange={(event) => setInterval(event.target.value)}
-                    placeholder="Например, 24"
-                  />
-                </label>
-
-                <button
-                  className={styles.primaryButton}
-                  onClick={() => void handleLoadHistory()}
-                  disabled={historyLoading}
+              {/* Тултип с данными */}
+              {hoveredPoint && (
+                <div
+                  className={styles.tooltip}
+                  style={{
+                    left: `${hoverX}%`,
+                    top: `${(hoverY / H) * 100}%`,
+                    transform: `translate(${
+                      hoverX > 50 ? "-105%" : "5%"
+                    }, -50%)`,
+                  }}
                 >
-                  {historyLoading ? "Загрузка..." : "Показать историю"}
-                </button>
-              </div>
-
-              {historyLoading ? (
-                <div className={styles.emptyState}>
-                  Загрузка истории котировок...
-                </div>
-              ) : history.length > 0 ? (
-                <>
-                  <div className={styles.chartCard}>
-                    <div className={styles.chartHeader}>
-                      <span>Динамика цены закрытия</span>
-                      <strong>
-                        {formatPrice(
-                          history[history.length - 1].close,
-                          selectedSecurity.currencyCode,
-                        )}
-                      </strong>
-                    </div>
-
-                    <div className={styles.chart}>
-                      <div className={styles.chartLabels}>
-                        <span>
-                          {formatPrice(chartMax, selectedSecurity.currencyCode)}
-                        </span>
-                        <span>
-                          {formatPrice(chartMin, selectedSecurity.currencyCode)}
-                        </span>
-                      </div>
-
-                      <svg
-                        viewBox="0 0 100 100"
-                        preserveAspectRatio="none"
-                        role="img"
-                        aria-label="График изменения цены"
-                      >
-                        <line x1="0" y1="10" x2="100" y2="10" />
-                        <line x1="0" y1="50" x2="100" y2="50" />
-                        <line x1="0" y1="90" x2="100" y2="90" />
-
-                        {chartPoints.length > 1 && (
-                          <polyline
-                            points={chartLine}
-                            className={styles.chartLine}
-                          />
-                        )}
-                      </svg>
-                    </div>
-
-                    <div className={styles.chartDates}>
-                      <span>{chartPoints[0]?.begin}</span>
-                      <span>{chartPoints[chartPoints.length - 1]?.begin}</span>
-                    </div>
+                  <div className={styles.tooltipDate}>
+                    {formatDateLabel(hoveredPoint.begin)}
                   </div>
-
-                  <div className={styles.tableWrapper}>
-                    <table className={styles.table}>
-                      <thead>
-                        <tr>
-                          <th>Дата</th>
-                          <th>Открытие</th>
-                          <th>Максимум</th>
-                          <th>Минимум</th>
-                          <th>Закрытие</th>
-                          <th>Объём</th>
-                        </tr>
-                      </thead>
-
-                      <tbody>
-                        {[...history].reverse().map((item, index) => (
-                          <tr key={`${item.begin}-${index}`}>
-                            <td>{item.begin}</td>
-                            <td>{item.open}</td>
-                            <td>{item.high}</td>
-                            <td>{item.low}</td>
-                            <td>{item.close}</td>
-                            <td>{formatNumber(item.volume)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className={styles.tooltipRow}>
+                    <span>Закрытие</span>
+                    <strong>
+                      {formatPrice(hoveredPoint.close, security.currencyCode)}
+                    </strong>
                   </div>
-                </>
-              ) : (
-                <div className={styles.emptyState}>
-                  Выбери период и нажми «Показать историю».
+                  <div className={styles.tooltipRow}>
+                    <span>Открытие</span>
+                    <strong>
+                      {formatPrice(hoveredPoint.open, security.currencyCode)}
+                    </strong>
+                  </div>
+                  <div className={styles.tooltipRow}>
+                    <span>Макс / Мин</span>
+                    <strong>
+                      {hoveredPoint.high.toFixed(2)} /{" "}
+                      {hoveredPoint.low.toFixed(2)}
+                    </strong>
+                  </div>
+                  <div className={styles.tooltipRow}>
+                    <span>Объём</span>
+                    <strong>{formatNumber(hoveredPoint.volume)}</strong>
+                  </div>
                 </div>
               )}
             </div>
-          </section>
+          </div>
+        )}
+
+        {points.length > 0 && (
+          <div className={styles.chartDates}>
+            <span>{formatDateLabel(points[0].begin)}</span>
+            <span>{formatDateLabel(points[points.length - 1].begin)}</span>
+          </div>
         )}
       </div>
-    </main>
+    </div>
   );
 }
