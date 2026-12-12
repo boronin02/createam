@@ -8,5 +8,4 @@ import lombok.Data;
 public class AccountCreateRequest {
     private String accountNumber;
     private String name;         // Название (например, "Мой ИИС")
-    private Integer currencyId;  // 1 - RUB, 2 - USD и т.д.
 }

@@ -65,4 +65,12 @@ public class OperationController {
             return ResponseEntity.badRequest().body("Невозможно удалить операцию: " + e.getMessage());
         }
     }
+
+    @GetMapping("/currency")
+    public ResponseEntity<?> getCurrencyOperations(@RequestParam Long accountId, Principal principal) {
+        if (!accountRepository.isAccountOwnedByUser(accountId, principal.getName())) {
+            return ResponseEntity.status(403).body("Доступ запрещен");
+        }
+        return ResponseEntity.ok(operationRepository.getCurrencyOperations(accountId));
+    }
 }

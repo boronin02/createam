@@ -6,6 +6,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 
 @Repository
 @AllArgsConstructor
@@ -74,5 +76,18 @@ public class OperationRepository {
 
     public void deleteOperation(Long idOperation) {
         jdbcTemplate.update("DELETE FROM operation_register WHERE id_operation = ?", idOperation);
+    }
+
+    public List<Map<String, Object>> getCurrencyOperations(Long accountId) {
+        String sql = """
+                SELECT op.id_operation, op.operation_date, ot.name AS operation_type,
+                       s.ticker, s.name AS security_name, op.quantity, op.price, op.total_amount, op.commission
+                FROM operation_register op
+                JOIN operation_types ot ON op.id_operation_type = ot.id_operation_type
+                LEFT JOIN securities s ON s.id_security = op.id_security
+                WHERE op.id_account = ? AND (s.id_type = 4 OR op.id_security IS NULL)
+                ORDER BY op.operation_date DESC
+                """;
+        return jdbcTemplate.queryForList(sql, accountId);
     }
 }

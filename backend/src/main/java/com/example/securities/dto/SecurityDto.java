@@ -19,5 +19,4 @@ public class SecurityDto {
     private BigDecimal dailyChangePercent;
     private String typeName;
     private String issuerName;
-    private String currencyCode;
 }

@@ -14,6 +14,8 @@ public class AccountSummaryDto {
     private Long totalAssets;
     private BigDecimal totalValue;
     private BigDecimal totalPnl;
-    private BigDecimal yieldRub;
     private BigDecimal yieldPercent;
+    private BigDecimal yieldRub;
+    private BigDecimal cashBalanceRub;
+    private BigDecimal totalPortfolioValue;
 }

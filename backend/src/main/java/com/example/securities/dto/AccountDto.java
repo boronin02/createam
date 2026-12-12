@@ -9,5 +9,4 @@ public class AccountDto {
     private Long idAccount;
     private String accountNumber;
     private String name;
-    private String currencyCode;
 }

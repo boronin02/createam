@@ -16,7 +16,7 @@ public class SecurityRepository {
 
     public List<SecurityDto> getAllSecurities() {
         String sql = """
-        SELECT id_security, ticker, isin, name, current_price, daily_change_rub, daily_change_percent, type_name, issuer_name, currency_code
+        SELECT id_security, ticker, isin, name, current_price, daily_change_rub, daily_change_percent, type_name, issuer_name
         FROM v_securities_detailed
         ORDER BY ticker
         """;
@@ -29,38 +29,36 @@ public class SecurityRepository {
         );
     }
 
-    public void upsertSecurityFromMoex(
-        String ticker,
-        String shortName,
-        String isin,
-        BigDecimal price,
-        BigDecimal prevPrice,
-        Integer idType
-    ) {
+    public void upsertSecurityFromMoex(String ticker, String shortName, String isin,
+                                       BigDecimal lastPrice, BigDecimal prevPrice, Integer idType, String sessionStatus) {
         String cleanTicker = ticker.trim();
         Long issuerId = getOrCreateIssuer(shortName.trim());
 
-        String sql = """
-        INSERT INTO securities
-        (id_issuer, id_type, id_currency, ticker, isin, name, current_price, prev_close_price, updated_at, session_status)
-        VALUES (?, ?, 1, ?, ?, ?, ?, ?, now(), 'OPEN')
-        ON CONFLICT (ticker, id_currency)
-        DO UPDATE SET
-            current_price = EXCLUDED.current_price,
-            prev_close_price = EXCLUDED.prev_close_price,
-            updated_at = EXCLUDED.updated_at,
-            id_type = EXCLUDED.id_type
-        """;
+        // Для INSERT (если бумаги еще нет в базе) нам нужна хоть какая-то цена.
+        BigDecimal insertPrice = (lastPrice != null) ? lastPrice : (prevPrice != null ? prevPrice : BigDecimal.ZERO);
+        BigDecimal insertPrevPrice = (prevPrice != null) ? prevPrice : insertPrice;
 
-        jdbcTemplate.update(
-            sql,
-            issuerId,
-            idType,
-            cleanTicker,
-            isin,
-            shortName,
-            price,
-            prevPrice
+        String sql = """
+                INSERT INTO securities 
+                (id_issuer, id_type, ticker, isin, name, current_price, prev_close_price, updated_at, session_status) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, now(), ?)
+                ON CONFLICT (ticker) 
+                DO UPDATE SET 
+                    -- Обновляем current_price ТОЛЬКО если пришел новый lastPrice
+                    current_price = CASE WHEN CAST(? AS NUMERIC) IS NOT NULL THEN CAST(? AS NUMERIC) ELSE securities.current_price END,
+                    -- Обновляем prev_close_price ТОЛЬКО если пришел новый prevPrice
+                    prev_close_price = CASE WHEN CAST(? AS NUMERIC) IS NOT NULL THEN CAST(? AS NUMERIC) ELSE securities.prev_close_price END,
+                    updated_at = now(),
+                    session_status = ?
+                """;
+
+        jdbcTemplate.update(sql,
+                // Параметры для INSERT
+                issuerId, idType, cleanTicker, isin, shortName, insertPrice, insertPrevPrice, sessionStatus,
+                // Параметры для UPDATE (CASE WHEN)
+                lastPrice, lastPrice,
+                prevPrice, prevPrice,
+                sessionStatus
         );
     }
 
@@ -93,7 +91,7 @@ public class SecurityRepository {
 
     public SecurityDto getSecurityByTicker(String ticker) {
         String sql = """
-        SELECT id_security, ticker, isin, name, current_price, daily_change_rub, daily_change_percent, type_name, issuer_name, currency_code
+        SELECT id_security, ticker, isin, name, current_price, daily_change_rub, daily_change_percent, type_name, issuer_name
         FROM v_securities_detailed
         WHERE ticker = ?
         """;
@@ -118,8 +116,7 @@ public class SecurityRepository {
             rs.getBigDecimal("daily_change_rub"),
             rs.getBigDecimal("daily_change_percent"),
             rs.getString("type_name"),
-            rs.getString("issuer_name"),
-            rs.getString("currency_code")
+            rs.getString("issuer_name")
         );
     }
 
@@ -131,5 +128,9 @@ public class SecurityRepository {
             ticker
         );
         return types.isEmpty() ? 1 : types.get(0);
+    }
+
+    public List<String> getAllowedCurrencies() {
+        return jdbcTemplate.queryForList("SELECT code FROM currency_directory", String.class);
     }
 }

@@ -90,6 +90,7 @@ CREATE TABLE operation_register (
     id_account         BIGINT NOT NULL REFERENCES account(id_account) ON DELETE RESTRICT,
     id_security        BIGINT REFERENCES securities(id_security) ON DELETE RESTRICT,
     id_operation_type  SMALLINT NOT NULL REFERENCES operation_types(id_operation_type) ON DELETE RESTRICT,
+    id_currency        INT REFERENCES currency_directory(id_currency) ON DELETE RESTRICT,
     quantity           BIGINT NOT NULL CHECK (quantity > 0),
     price              NUMERIC(18,4) NOT NULL CHECK (price >= 0),
     total_amount       NUMERIC(18,4) NOT NULL CHECK (total_amount >= 0),
@@ -199,43 +200,83 @@ CREATE OR REPLACE FUNCTION fn_update_balances_on_operation()
 RETURNS TRIGGER AS $$
 DECLARE
     v_base_currency INT := 1; -- RUB
+    v_security_type SMALLINT;
     v_security_ticker VARCHAR(30);
+    v_target_currency_code VARCHAR(3);
+    v_target_currency_id INT;
 BEGIN
+    -- ЛОГИКА ДЛЯ ОТКАТА (DELETE)
     IF TG_OP = 'DELETE' THEN
-        IF OLD.id_operation_type = 1 THEN
-            UPDATE account_balances SET amount = amount + (OLD.total_amount + OLD.commission)
-            WHERE id_account = OLD.id_account AND id_currency = v_base_currency;
-        ELSIF OLD.id_operation_type = 2 THEN
-            UPDATE account_balances SET amount = amount - (OLD.total_amount - OLD.commission)
-            WHERE id_account = OLD.id_account AND id_currency = v_base_currency;
+        IF OLD.id_security IS NOT NULL THEN
+            IF OLD.id_operation_type = 1 THEN
+                UPDATE account_balances SET amount = amount + (OLD.total_amount + OLD.commission) WHERE id_account = OLD.id_account AND id_currency = v_base_currency;
+            ELSIF OLD.id_operation_type = 2 THEN
+                UPDATE account_balances SET amount = amount - (OLD.total_amount - OLD.commission) WHERE id_account = OLD.id_account AND id_currency = v_base_currency;
+            END IF;
+
+            SELECT ticker, id_type INTO v_security_ticker, v_security_type FROM securities WHERE id_security = OLD.id_security;
+            IF v_security_type = 4 THEN
+                v_target_currency_code := REPLACE(v_security_ticker, 'RUB', '');
+                SELECT id_currency INTO v_target_currency_id FROM currency_directory WHERE code = v_target_currency_code;
+                IF OLD.id_operation_type = 1 AND v_target_currency_id IS NOT NULL THEN
+                    UPDATE account_balances SET amount = amount - OLD.quantity WHERE id_account = OLD.id_account AND id_currency = v_target_currency_id;
+                END IF;
+            END IF;
+        ELSE
+            IF OLD.id_operation_type = 3 THEN
+                UPDATE account_balances SET amount = amount - OLD.total_amount WHERE id_account = OLD.id_account AND id_currency = COALESCE(OLD.id_currency, 1);
+            ELSIF OLD.id_operation_type = 4 THEN
+                UPDATE account_balances SET amount = amount + OLD.total_amount WHERE id_account = OLD.id_account AND id_currency = COALESCE(OLD.id_currency, 1);
+            END IF;
         END IF;
         RETURN OLD;
     END IF;
 
-    IF NEW.id_operation_type = 1 THEN
-        UPDATE account_balances SET amount = amount - (NEW.total_amount + NEW.commission)
-        WHERE id_account = NEW.id_account AND id_currency = v_base_currency;
-    ELSIF NEW.id_operation_type = 2 THEN
-        UPDATE account_balances SET amount = amount + (NEW.total_amount - NEW.commission)
-        WHERE id_account = NEW.id_account AND id_currency = v_base_currency;
-    END IF;
-
+    -- ЛОГИКА ДЛЯ INSERT / UPDATE
     IF NEW.id_security IS NOT NULL THEN
-        SELECT ticker INTO v_security_ticker FROM securities WHERE id_security = NEW.id_security;
+        -- 1. ОПЕРАЦИИ С БУМАГАМИ (Списываем/начисляем рубли)
         IF NEW.id_operation_type = 1 THEN
-            IF v_security_ticker = 'USDRUB' THEN
-                UPDATE account_balances SET amount = amount + NEW.quantity WHERE id_account = NEW.id_account AND id_currency = 2;
-            ELSIF v_security_ticker = 'CNYRUB' THEN
-                UPDATE account_balances SET amount = amount + NEW.quantity WHERE id_account = NEW.id_account AND id_currency = 3;
-            END IF;
+            UPDATE account_balances SET amount = amount - (NEW.total_amount + NEW.commission) WHERE id_account = NEW.id_account AND id_currency = v_base_currency;
         ELSIF NEW.id_operation_type = 2 THEN
-            IF v_security_ticker = 'USDRUB' THEN
-                UPDATE account_balances SET amount = amount - NEW.quantity WHERE id_account = NEW.id_account AND id_currency = 2;
-            ELSIF v_security_ticker = 'CNYRUB' THEN
-                UPDATE account_balances SET amount = amount - NEW.quantity WHERE id_account = NEW.id_account AND id_currency = 3;
+            -- Для продажи используем UPSERT на случай, если рублевого баланса вдруг нет (хотя он должен быть)
+            INSERT INTO account_balances (id_account, id_currency, amount)
+            VALUES (NEW.id_account, v_base_currency, NEW.total_amount - NEW.commission)
+            ON CONFLICT (id_account, id_currency)
+            DO UPDATE SET amount = account_balances.amount + (NEW.total_amount - NEW.commission);
+        END IF;
+
+        -- 2. ЕСЛИ КУПИЛИ/ПРОДАЛИ ВАЛЮТУ (Начисляем/списываем саму валюту)
+        SELECT ticker, id_type INTO v_security_ticker, v_security_type FROM securities WHERE id_security = NEW.id_security;
+
+        IF v_security_type = 4 THEN
+            v_target_currency_code := REPLACE(v_security_ticker, 'RUB', '');
+            SELECT id_currency INTO v_target_currency_id FROM currency_directory WHERE code = v_target_currency_code;
+
+            IF v_target_currency_id IS NOT NULL THEN
+                IF NEW.id_operation_type = 1 THEN
+                    -- ВОТ ТУТ ГЛАВНОЕ ИСПРАВЛЕНИЕ: Создаем строку, если её нет!
+                    INSERT INTO account_balances (id_account, id_currency, amount)
+                    VALUES (NEW.id_account, v_target_currency_id, NEW.quantity)
+                    ON CONFLICT (id_account, id_currency)
+                    DO UPDATE SET amount = account_balances.amount + EXCLUDED.amount;
+                ELSIF NEW.id_operation_type = 2 THEN
+                    UPDATE account_balances SET amount = amount - NEW.quantity WHERE id_account = NEW.id_account AND id_currency = v_target_currency_id;
+                END IF;
             END IF;
         END IF;
+
+    ELSE
+        -- 3. ДЕНЕЖНЫЕ ОПЕРАЦИИ (Пополнение/Вывод)
+        IF NEW.id_operation_type = 3 THEN
+            INSERT INTO account_balances (id_account, id_currency, amount)
+            VALUES (NEW.id_account, COALESCE(NEW.id_currency, 1), NEW.total_amount)
+            ON CONFLICT (id_account, id_currency)
+            DO UPDATE SET amount = account_balances.amount + EXCLUDED.amount;
+        ELSIF NEW.id_operation_type = 4 THEN
+            UPDATE account_balances SET amount = amount - NEW.total_amount WHERE id_account = NEW.id_account AND id_currency = COALESCE(NEW.id_currency, 1);
+        END IF;
     END IF;
+
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
@@ -304,7 +345,8 @@ SELECT
          ELSE 0 END AS yield_percent
 FROM portfolio_of_assets pa
 JOIN account a ON a.id_account = pa.id_account
-JOIN securities s ON s.id_security = pa.id_security;
+JOIN securities s ON s.id_security = pa.id_security
+WHERE s.id_type != 4;
 
 CREATE VIEW v_portfolio_summary AS
 SELECT
@@ -312,7 +354,7 @@ SELECT
     SUM(current_value) AS total_value, SUM(unrealized_pnl) AS total_pnl
 FROM v_portfolio_pnl GROUP BY id_account;
 
-CREATE VIEW v_accounts_summary AS
+CREATE OR REPLACE VIEW v_accounts_summary AS
 SELECT
     a.id_account, a.account_number, a.name AS account_name,
     COALESCE(ps.total_assets, 0) AS total_assets,
@@ -322,7 +364,8 @@ SELECT
     COALESCE(ps.total_value, 0) - COALESCE(
         (SELECT SUM(CASE WHEN id_operation_type = 1 THEN total_amount + commission WHEN id_operation_type = 2 THEN -(total_amount - commission) ELSE 0 END)
          FROM operation_register WHERE id_account = a.id_account AND id_security IS NOT NULL), 0) AS yield_rub,
-    fn_get_account_balance_rub(a.id_account) AS cash_balance_rub
+    fn_get_account_balance_rub(a.id_account) AS cash_balance_rub,
+    COALESCE(ps.total_value, 0) + fn_get_account_balance_rub(a.id_account) AS total_portfolio_value
 FROM account a
 LEFT JOIN v_portfolio_summary ps ON a.id_account = ps.id_account;
 
@@ -350,10 +393,15 @@ SELECT
     (s.current_price - s.prev_close_price) AS daily_change_rub,
     CASE WHEN s.prev_close_price > 0 THEN ((s.current_price - s.prev_close_price) / s.prev_close_price) * 100 ELSE 0 END AS daily_change_percent,
     ts.name AS type_name,
-    COALESCE(iss.name, 'Московская Биржа') AS issuer_name
+    COALESCE(iss.name, 'Московская Биржа') AS issuer_name,
+    -- АВТОМАТИЧЕСКИ ПОДТЯГИВАЕМ СИМВОЛ ВАЛЮТЫ, ЕСЛИ ЭТО ВАЛЮТА
+    COALESCE(cd.symbol, '₽') AS currency_symbol,
+    COALESCE(cd.name_ru, 'Российский рубль') AS currency_name
 FROM securities s
 JOIN types_securities ts ON ts.id_type = s.id_type
-LEFT JOIN issuers iss ON iss.id_issuer = s.id_issuer;
+LEFT JOIN issuers iss ON iss.id_issuer = s.id_issuer
+-- ДЖОЙН: если тикер заканчивается на RUB, отрезаем RUB и ищем по коду
+LEFT JOIN currency_directory cd ON cd.code = REPLACE(s.ticker, 'RUB', '');
 
 CREATE VIEW v_market_data_freshness AS
 SELECT
@@ -371,47 +419,27 @@ FROM operation_register op
 JOIN account a ON a.id_account = op.id_account
 GROUP BY a.id_account, a.account_number, date_trunc('day', op.operation_date);
 
+-- ==========================================
+-- 5. ЗАПОЛНЕНИЕ ДАННЫМИ СПРАВОЧНИКИ
+-- ==========================================
 
--- ==========================================
--- 5. ТЕСТОВЫЕ ДАННЫЕ (SEED)
--- ==========================================
+INSERT INTO types_securities (id_type, name) VALUES (1, 'Акция'), (2, 'Облигация'), (3, 'Пай (ETF)'), (4, 'Валюта');
+INSERT INTO operation_types (id_operation_type, name) VALUES (1, 'Покупка'), (2, 'Продажа'), (3, 'Зачисление'), (4, 'Списание');
+INSERT INTO income_types (id_income_type, name) VALUES (1, 'Дивиденд'), (2, 'Купон');
 INSERT INTO currency_directory (code, name_ru, symbol) VALUES
     ('RUB', 'Российский рубль', '₽'),
     ('USD', 'Доллар США', '$'),
-    ('CNY', 'Китайский юань', '¥');
-
-INSERT INTO types_securities (name) VALUES ('Акция'), ('Облигация'), ('Пай (ETF)'), ('Валюта');
-INSERT INTO operation_types (id_operation_type, name) VALUES (1, 'Покупка'), (2, 'Продажа'), (3, 'Зачисление'), (4, 'Списание');
-INSERT INTO income_types (id_income_type, name) VALUES (1, 'Дивиденд'), (2, 'Купон');
-
-INSERT INTO issuers (name, inn) VALUES
-    ('ПАО Сбербанк', '7707083893'),
-    ('ПАО Газпром',  '7710511608');
-
-INSERT INTO participants (last_name, first_name, middle_name, email, phone, username, password_hash, inn) VALUES
-    ('Иванов', 'Иван', 'Иванович', 'ivanov@example.com', '+79991112233', 'ivanov', '$2a$10$placeholderhashplaceholderhash', NULL);
-
-INSERT INTO account (account_number, id_investor, name) VALUES
-    ('4081781050000000001', 1, 'Основной Брокерский'),
-    ('4081781050000000002', 1, 'Мой ИИС');
-
--- Выдаем стартовый баланс
-INSERT INTO account_balances (id_account, id_currency, amount) VALUES
-    (1, 1, 1000000.00),
-    (2, 1, 500000.00);
-
-INSERT INTO securities (id_issuer, id_type, ticker, isin, name, current_price, prev_close_price, updated_at, session_status) VALUES
-    (1, 1, 'SBER', 'RU0009029540', 'Сбербанк - акции обыкновенные', 280.50, 275.00, now(), 'OPEN'),
-    (2, 1, 'GAZP', 'RU0007665136', 'Газпром - акции обыкновенные',  162.10, 163.50, now(), 'OPEN'),
-    (NULL, 4, 'USDRUB', NULL, 'Доллар США / Рубль', 90.00, 90.00, now(), 'OPEN'),
-    (NULL, 4, 'CNYRUB', NULL, 'Китайский юань / Рубль', 12.50, 12.50, now(), 'OPEN');
-
-INSERT INTO operation_register (id_account, id_security, id_operation_type, quantity, price, total_amount, commission, operation_date) VALUES
-    (1, 1, 1, 100, 270.00, 27000.00, 8.10, '2026-09-01 10:15:00+00');
-
-INSERT INTO income_payments (id_account, id_security, amount, id_income_type, payment_date) VALUES
-    (1, 1, 500.00, 1, '2026-09-15');
-
+    ('EUR', 'Евро', '€'),
+    ('CNY', 'Китайский юань', '¥'),
+    ('GBP', 'Фунт стерлингов', '£'),
+    ('CHF', 'Швейцарский франк', '₣'),
+    ('JPY', 'Японская иена', '¥'),
+    ('HKD', 'Гонконгский доллар', 'HK$'),
+    ('TRY', 'Турецкая лира', '₺'),
+    ('KZT', 'Казахстанский тенге', '₸'),
+    ('UZS', 'Узбекский сум', 'som'),
+    ('BYN', 'Белорусский рубль', 'Br'),
+    ('AMD', 'Армянский драм', '֏');
 
 -- ==========================================
 -- 6. КОММЕНТАРИИ К ОБЪЕКТАМ
