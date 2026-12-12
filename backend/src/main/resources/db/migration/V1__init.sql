@@ -1,5 +1,5 @@
 -- ============================================================
--- V1: Полная инициализация базы данных "Учет ценных бумаг"
+-- V1: Полная инициализация базы данных "Учет ценных бумаг" (Multicurrency)
 -- ============================================================
 
 -- ==========================================
@@ -7,7 +7,9 @@
 -- ==========================================
 CREATE TABLE currency_directory (
     id_currency     SERIAL PRIMARY KEY,
-    code            VARCHAR(3)  NOT NULL UNIQUE
+    code            VARCHAR(3)  NOT NULL UNIQUE,
+    name_ru         VARCHAR(50) NOT NULL,
+    symbol          VARCHAR(5)  NOT NULL
 );
 
 CREATE TABLE types_securities (
@@ -50,24 +52,28 @@ CREATE TABLE account (
     id_account      BIGSERIAL PRIMARY KEY,
     account_number  VARCHAR(30) NOT NULL UNIQUE,
     id_investor     BIGINT      NOT NULL REFERENCES participants(id_investor) ON DELETE RESTRICT,
-    id_currency     INT         NOT NULL REFERENCES currency_directory(id_currency) ON DELETE RESTRICT,
     name            VARCHAR(100),
     CONSTRAINT account_number_digits_only CHECK (account_number ~ '^[0-9]+$')
 );
 
 CREATE TABLE securities (
     id_security       BIGSERIAL PRIMARY KEY,
-    id_issuer         BIGINT      NOT NULL REFERENCES issuers(id_issuer) ON DELETE RESTRICT,
+    id_issuer         BIGINT      REFERENCES issuers(id_issuer) ON DELETE RESTRICT,
     id_type           SMALLINT    NOT NULL REFERENCES types_securities(id_type) ON DELETE RESTRICT,
-    id_currency       INT         NOT NULL REFERENCES currency_directory(id_currency) ON DELETE RESTRICT,
-    ticker            VARCHAR(30) NOT NULL,
+    ticker            VARCHAR(30) NOT NULL UNIQUE,
     isin              VARCHAR(12) UNIQUE,
     name              VARCHAR(255) NOT NULL,
     current_price     NUMERIC(18,4) NOT NULL CHECK (current_price >= 0),
     prev_close_price  NUMERIC(18,4) CHECK (prev_close_price >= 0),
     updated_at        TIMESTAMPTZ,
-    session_status    VARCHAR(10) CHECK (session_status IN ('OPEN','CLOSED','BREAK')),
-    UNIQUE (ticker, id_currency)
+    session_status    VARCHAR(10) CHECK (session_status IN ('OPEN','CLOSED','BREAK'))
+);
+
+CREATE TABLE account_balances (
+    id_account  BIGINT NOT NULL REFERENCES account(id_account) ON DELETE RESTRICT,
+    id_currency INT NOT NULL REFERENCES currency_directory(id_currency) ON DELETE RESTRICT,
+    amount      NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (amount >= 0),
+    PRIMARY KEY (id_account, id_currency)
 );
 
 CREATE TABLE portfolio_of_assets (
@@ -117,7 +123,6 @@ CREATE INDEX idx_op_date            ON operation_register(operation_date);
 CREATE INDEX idx_portfolio_account  ON portfolio_of_assets(id_account);
 CREATE INDEX idx_price_history_lookup ON price_history(id_security, trade_date);
 
-
 -- ==========================================
 -- 3. ФУНКЦИИ И ТРИГГЕРЫ
 -- ==========================================
@@ -164,7 +169,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- 3.2 Триггер на операции (вызывает пересчет)
+-- 3.2 Триггер на пересчет портфеля
 CREATE OR REPLACE FUNCTION fn_sync_portfolio_on_operation()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -189,7 +194,57 @@ CREATE TRIGGER trg_sync_portfolio_on_operation
 AFTER INSERT OR UPDATE OR DELETE ON operation_register
 FOR EACH ROW EXECUTE FUNCTION fn_sync_portfolio_on_operation();
 
--- 3.3 Функция текущей доходности счета
+-- 3.3 Триггер на списание/начисление денег с кошелька
+CREATE OR REPLACE FUNCTION fn_update_balances_on_operation()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_base_currency INT := 1; -- RUB
+    v_security_ticker VARCHAR(30);
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.id_operation_type = 1 THEN
+            UPDATE account_balances SET amount = amount + (OLD.total_amount + OLD.commission)
+            WHERE id_account = OLD.id_account AND id_currency = v_base_currency;
+        ELSIF OLD.id_operation_type = 2 THEN
+            UPDATE account_balances SET amount = amount - (OLD.total_amount - OLD.commission)
+            WHERE id_account = OLD.id_account AND id_currency = v_base_currency;
+        END IF;
+        RETURN OLD;
+    END IF;
+
+    IF NEW.id_operation_type = 1 THEN
+        UPDATE account_balances SET amount = amount - (NEW.total_amount + NEW.commission)
+        WHERE id_account = NEW.id_account AND id_currency = v_base_currency;
+    ELSIF NEW.id_operation_type = 2 THEN
+        UPDATE account_balances SET amount = amount + (NEW.total_amount - NEW.commission)
+        WHERE id_account = NEW.id_account AND id_currency = v_base_currency;
+    END IF;
+
+    IF NEW.id_security IS NOT NULL THEN
+        SELECT ticker INTO v_security_ticker FROM securities WHERE id_security = NEW.id_security;
+        IF NEW.id_operation_type = 1 THEN
+            IF v_security_ticker = 'USDRUB' THEN
+                UPDATE account_balances SET amount = amount + NEW.quantity WHERE id_account = NEW.id_account AND id_currency = 2;
+            ELSIF v_security_ticker = 'CNYRUB' THEN
+                UPDATE account_balances SET amount = amount + NEW.quantity WHERE id_account = NEW.id_account AND id_currency = 3;
+            END IF;
+        ELSIF NEW.id_operation_type = 2 THEN
+            IF v_security_ticker = 'USDRUB' THEN
+                UPDATE account_balances SET amount = amount - NEW.quantity WHERE id_account = NEW.id_account AND id_currency = 2;
+            ELSIF v_security_ticker = 'CNYRUB' THEN
+                UPDATE account_balances SET amount = amount - NEW.quantity WHERE id_account = NEW.id_account AND id_currency = 3;
+            END IF;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_update_balances_on_operation
+AFTER INSERT OR UPDATE OR DELETE ON operation_register
+FOR EACH ROW EXECUTE FUNCTION fn_update_balances_on_operation();
+
+-- 3.4 Функция текущей доходности счета
 CREATE OR REPLACE FUNCTION fn_get_portfolio_yield(p_account_id BIGINT)
 RETURNS NUMERIC AS $$
 DECLARE
@@ -212,6 +267,24 @@ BEGIN
 
     IF v_invested_sum <= 0 THEN RETURN 0; END IF;
     RETURN ROUND(((v_current_value - v_invested_sum) / v_invested_sum) * 100, 2);
+END;
+$$ LANGUAGE plpgsql;
+
+-- 3.5 Функция расчета общего баланса кошелька в рублях
+CREATE OR REPLACE FUNCTION fn_get_account_balance_rub(p_account_id BIGINT)
+RETURNS NUMERIC AS $$
+BEGIN
+    RETURN COALESCE((
+        SELECT SUM(
+            ab.amount * CASE
+                WHEN c.code = 'RUB' THEN 1.0
+                ELSE COALESCE((SELECT s.current_price FROM securities s WHERE s.ticker = c.code || 'RUB'), 1.0)
+            END
+        )
+        FROM account_balances ab
+        JOIN currency_directory c ON c.id_currency = ab.id_currency
+        WHERE ab.id_account = p_account_id
+    ), 0);
 END;
 $$ LANGUAGE plpgsql;
 
@@ -248,7 +321,8 @@ SELECT
     fn_get_portfolio_yield(a.id_account) AS yield_percent,
     COALESCE(ps.total_value, 0) - COALESCE(
         (SELECT SUM(CASE WHEN id_operation_type = 1 THEN total_amount + commission WHEN id_operation_type = 2 THEN -(total_amount - commission) ELSE 0 END)
-         FROM operation_register WHERE id_account = a.id_account AND id_security IS NOT NULL), 0) AS yield_rub
+         FROM operation_register WHERE id_account = a.id_account AND id_security IS NOT NULL), 0) AS yield_rub,
+    fn_get_account_balance_rub(a.id_account) AS cash_balance_rub
 FROM account a
 LEFT JOIN v_portfolio_summary ps ON a.id_account = ps.id_account;
 
@@ -275,11 +349,11 @@ SELECT
     s.id_security, s.ticker, s.isin, s.name, s.current_price, s.prev_close_price,
     (s.current_price - s.prev_close_price) AS daily_change_rub,
     CASE WHEN s.prev_close_price > 0 THEN ((s.current_price - s.prev_close_price) / s.prev_close_price) * 100 ELSE 0 END AS daily_change_percent,
-    ts.name AS type_name, iss.name AS issuer_name, c.code AS currency_code
+    ts.name AS type_name,
+    COALESCE(iss.name, 'Московская Биржа') AS issuer_name
 FROM securities s
 JOIN types_securities ts ON ts.id_type = s.id_type
-JOIN issuers iss ON iss.id_issuer = s.id_issuer
-JOIN currency_directory c ON c.id_currency = s.id_currency;
+LEFT JOIN issuers iss ON iss.id_issuer = s.id_issuer;
 
 CREATE VIEW v_market_data_freshness AS
 SELECT
@@ -301,8 +375,12 @@ GROUP BY a.id_account, a.account_number, date_trunc('day', op.operation_date);
 -- ==========================================
 -- 5. ТЕСТОВЫЕ ДАННЫЕ (SEED)
 -- ==========================================
-INSERT INTO currency_directory (code) VALUES ('RUB'), ('USD'), ('CNY');
-INSERT INTO types_securities (name) VALUES ('Акция'), ('Облигация'), ('Пай (ETF)');
+INSERT INTO currency_directory (code, name_ru, symbol) VALUES
+    ('RUB', 'Российский рубль', '₽'),
+    ('USD', 'Доллар США', '$'),
+    ('CNY', 'Китайский юань', '¥');
+
+INSERT INTO types_securities (name) VALUES ('Акция'), ('Облигация'), ('Пай (ETF)'), ('Валюта');
 INSERT INTO operation_types (id_operation_type, name) VALUES (1, 'Покупка'), (2, 'Продажа'), (3, 'Зачисление'), (4, 'Списание');
 INSERT INTO income_types (id_income_type, name) VALUES (1, 'Дивиденд'), (2, 'Купон');
 
@@ -313,13 +391,20 @@ INSERT INTO issuers (name, inn) VALUES
 INSERT INTO participants (last_name, first_name, middle_name, email, phone, username, password_hash, inn) VALUES
     ('Иванов', 'Иван', 'Иванович', 'ivanov@example.com', '+79991112233', 'ivanov', '$2a$10$placeholderhashplaceholderhash', NULL);
 
-INSERT INTO account (account_number, id_investor, id_currency, name) VALUES
-    ('4081781050000000001', 1, 1, 'Основной Брокерский'),
-    ('4081781050000000002', 1, 1, 'Мой ИИС');
+INSERT INTO account (account_number, id_investor, name) VALUES
+    ('4081781050000000001', 1, 'Основной Брокерский'),
+    ('4081781050000000002', 1, 'Мой ИИС');
 
-INSERT INTO securities (id_issuer, id_type, id_currency, ticker, isin, name, current_price, prev_close_price, updated_at, session_status) VALUES
-    (1, 1, 1, 'SBER', 'RU0009029540', 'Сбербанк - акции обыкновенные', 280.50, 275.00, now(), 'OPEN'),
-    (2, 1, 1, 'GAZP', 'RU0007665136', 'Газпром - акции обыкновенные',  162.10, 163.50, now(), 'OPEN');
+-- Выдаем стартовый баланс
+INSERT INTO account_balances (id_account, id_currency, amount) VALUES
+    (1, 1, 1000000.00),
+    (2, 1, 500000.00);
+
+INSERT INTO securities (id_issuer, id_type, ticker, isin, name, current_price, prev_close_price, updated_at, session_status) VALUES
+    (1, 1, 'SBER', 'RU0009029540', 'Сбербанк - акции обыкновенные', 280.50, 275.00, now(), 'OPEN'),
+    (2, 1, 'GAZP', 'RU0007665136', 'Газпром - акции обыкновенные',  162.10, 163.50, now(), 'OPEN'),
+    (NULL, 4, 'USDRUB', NULL, 'Доллар США / Рубль', 90.00, 90.00, now(), 'OPEN'),
+    (NULL, 4, 'CNYRUB', NULL, 'Китайский юань / Рубль', 12.50, 12.50, now(), 'OPEN');
 
 INSERT INTO operation_register (id_account, id_security, id_operation_type, quantity, price, total_amount, commission, operation_date) VALUES
     (1, 1, 1, 100, 270.00, 27000.00, 8.10, '2026-09-01 10:15:00+00');
@@ -329,15 +414,16 @@ INSERT INTO income_payments (id_account, id_security, amount, id_income_type, pa
 
 
 -- ==========================================
--- 6. КОММЕНТАРИИ К ОБЪЕКТАМ (ДОКУМЕНТАЦИЯ)
+-- 6. КОММЕНТАРИИ К ОБЪЕКТАМ
 -- ==========================================
 COMMENT ON TABLE participants IS 'Участники (инвесторы).';
-COMMENT ON TABLE account IS 'Счета пользователей.';
-COMMENT ON TABLE securities IS 'Справочник ценных бумаг.';
+COMMENT ON TABLE account IS 'Счета пользователей (мультивалютные).';
+COMMENT ON TABLE account_balances IS 'Кошелек пользователя (остатки по валютам).';
+COMMENT ON TABLE securities IS 'Справочник ценных бумаг и валютных пар.';
 COMMENT ON TABLE operation_register IS 'Журнал всех операций.';
 COMMENT ON TABLE portfolio_of_assets IS 'Текущее состояние портфеля (обновляется триггерами).';
 COMMENT ON TABLE income_payments IS 'Выплаты дивидендов и купонов.';
-COMMENT ON TABLE price_history IS 'Кэш исторических цен закрытия для расчета доходности по методу Дитца.';
+COMMENT ON TABLE price_history IS 'Кэш исторических цен закрытия.';
 COMMENT ON TABLE income_types IS 'Справочник типов доходов.';
 COMMENT ON TABLE types_securities IS 'Справочник типов бумаг.';
 COMMENT ON TABLE operation_types IS 'Справочник типов операций.';
@@ -346,7 +432,7 @@ COMMENT ON TABLE currency_directory IS 'Справочник валют.';
 
 COMMENT ON VIEW v_portfolio_pnl IS 'Текущий состав портфеля с PnL и доходностью.';
 COMMENT ON VIEW v_portfolio_summary IS 'Агрегированная сводка по счету.';
-COMMENT ON VIEW v_accounts_summary IS 'Список счетов с текущей доходностью в % и рублях.';
+COMMENT ON VIEW v_accounts_summary IS 'Список счетов с текущей доходностью и свободными средствами.';
 COMMENT ON VIEW v_operation_history IS 'История операций по счету.';
 COMMENT ON VIEW v_income_summary IS 'История выплат доходов.';
 COMMENT ON VIEW v_securities_detailed IS 'Расширенный справочник бумаг с изменением цены за день.';
@@ -356,5 +442,7 @@ COMMENT ON VIEW v_commissions_by_day IS 'Суммарные комиссии п�
 COMMENT ON FUNCTION fn_recalculate_portfolio_item(BIGINT, BIGINT) IS 'Пересчитывает портфель по конкретной бумаге и счету.';
 COMMENT ON FUNCTION fn_sync_portfolio_on_operation() IS 'Синхронизирует portfolio_of_assets при изменениях в operation_register.';
 COMMENT ON FUNCTION fn_get_portfolio_yield(BIGINT) IS 'Возвращает текущую доходность счета в процентах.';
+COMMENT ON FUNCTION fn_get_account_balance_rub(BIGINT) IS 'Возвращает общую сумму свободных средств в рублях по текущим курсам.';
 
 COMMENT ON TRIGGER trg_sync_portfolio_on_operation ON operation_register IS 'Автоматический пересчет портфеля при INSERT, UPDATE или DELETE операции.';
+COMMENT ON TRIGGER trg_update_balances_on_operation ON operation_register IS 'Списание/начисление денег на кошелек при операциях.';
