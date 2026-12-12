@@ -1,120 +1,199 @@
-.reports {
-    width: 100%;
-    padding: 30px;
-    color: #222;
+/* Общая страница */
+.page {
+    min-height: 100vh;
+    background: #ffffff;
+    color: #111827;
+    font-family:
+        -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    padding: 32px 24px;
 }
 
+.container {
+    max-width: 1400px;
+    margin: 0 auto;
+}
+
+/* Заголовок страницы */
 .title {
-    margin-bottom: 25px;
-    font-size: 28px;
+    margin: 0 0 24px;
+    font-size: 26px;
+    font-weight: 700;
+    color: #000000;
+    letter-spacing: -0.5px;
 }
 
+/* Табы (навигация по отчетам) */
 .tabs {
     display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-bottom: 25px;
+    border-bottom: 1px solid #e5e7eb;
+    margin-bottom: 24px;
+    gap: 4px;
+}
 
-    button {
-        padding: 12px 20px;
-        border: 1px solid #ddd;
-        border-radius: 8px;
-        background: #fff;
-        color: #333;
-        cursor: pointer;
-        transition: 0.2s;
+.tab,
+.activeTab {
+    padding: 12px 20px;
+    border: none;
+    background: transparent;
+    color: #6b7280;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    transition:
+        color 0.15s ease,
+        border-color 0.15s ease;
 
-        &:hover {
-            background: #f3f3f3;
-        }
-    }
-
-    .activeTab {
-        border-color: #252525;
-        background: #252525;
-        color: #fff;
+    &:hover {
+        color: #003087;
     }
 }
 
+.activeTab {
+    color: #003087;
+    border-bottom-color: #003087;
+    font-weight: 600;
+}
+
+/* Контентная часть */
 .reportContent {
-    min-height: 250px;
-    padding: 25px;
-    border: 1px solid #e8e8e8;
-    border-radius: 12px;
-    background: #fff;
-
-    h2 {
-        margin-bottom: 20px;
-        font-size: 22px;
-    }
+    background: #ffffff;
 }
 
+.reportTitle {
+    margin: 0 0 16px;
+    font-size: 18px;
+    font-weight: 600;
+    color: #1f2937;
+}
+
+/* Сообщения */
+.message,
+.error {
+    padding: 16px;
+    font-size: 14px;
+    border-radius: 4px;
+}
+
+.message {
+    color: #6b7280;
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+}
+
+.error {
+    color: #991b1b;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+}
+
+/* Таблица */
 .tableWrapper {
     width: 100%;
     overflow-x: auto;
+    border: 1px solid #e5e7eb;
+    border-radius: 4px;
+    background: #ffffff;
 }
 
 .table {
     width: 100%;
     border-collapse: collapse;
+    text-align: left;
+    font-size: 13px;
     white-space: nowrap;
 
     th,
     td {
-        padding: 14px;
-        border-bottom: 1px solid #eee;
-        text-align: left;
+        padding: 12px 16px;
+        border-bottom: 1px solid #e5e7eb;
     }
 
+    /* Заголовки таблицы */
     th {
-        background: #f5f5f5;
+        background: #f9fafb;
+        color: #4b5563;
         font-weight: 600;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        position: sticky;
+        top: 0;
+        border-bottom: 1px solid #d1d5db;
+    }
+
+    /* Ячейки */
+    td {
+        color: #111827;
+        /* Моноширинные цифры для идеального выравнивания колонок */
+        font-variant-numeric: tabular-nums;
+    }
+
+    tbody tr {
+        transition: background-color 0.1s ease;
     }
 
     tbody tr:hover {
-        background: #fafafa;
+        background: #f9fafb;
+    }
+
+    tbody tr:last-child td {
+        border-bottom: none;
     }
 }
 
+/* Блок для простых текстовых значений (если пришел не массив) */
 .reportValues {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
 
     pre {
-        padding: 12px;
-        overflow-x: auto;
-        border-radius: 8px;
-        background: #f5f5f5;
+        margin: 0;
+        padding: 16px;
+        background: #f9fafb;
+        border: 1px solid #e5e7eb;
+        border-radius: 4px;
+        font-family:
+            "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+        font-size: 12px;
+        color: #374151;
         white-space: pre-wrap;
-        overflow-wrap: anywhere;
+        overflow-x: auto;
     }
 }
 
-.message {
-    padding: 30px 0;
-    text-align: center;
-    color: #777;
-}
-
-.error {
-    color: #dc3535;
-}
-
-@media (max-width: 650px) {
-    .reports {
-        padding: 15px;
+/* Адаптивность */
+@media (max-width: 768px) {
+    .page {
+        padding: 16px;
     }
 
-    .reportContent {
-        padding: 15px;
+    .title {
+        font-size: 20px;
     }
 
     .tabs {
-        flex-direction: column;
+        overflow-x: auto;
+        white-space: nowrap;
+        padding-bottom: 1px;
 
-        button {
-            width: 100%;
+        &::-webkit-scrollbar {
+            display: none;
+        }
+    }
+
+    .tab,
+    .activeTab {
+        padding: 10px 16px;
+        font-size: 13px;
+    }
+
+    .table {
+        th,
+        td {
+            padding: 10px 12px;
         }
     }
 }

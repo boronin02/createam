@@ -25,3 +25,10 @@ export type SecurityHistoryParams = {
   till?: string;
   interval?: string;
 };
+
+export type SecurityPriceChange = {
+  startPrice: number;
+  endPrice: number;
+  changeRub: number;
+  changePercent: number;
+};
