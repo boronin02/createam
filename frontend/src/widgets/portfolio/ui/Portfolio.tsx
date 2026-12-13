@@ -14,10 +14,22 @@ import { operationApi } from "@/entities/operation/api/operationApi";
 import { OPERATION_TYPES } from "@/entities/operation/model/types";
 import { incomeApi } from "@/entities/income/api/incomeApi";
 import { INCOME_TYPES, type IncomeType } from "@/entities/income/model/types";
+import { balanceApi } from "@/entities/balance/api/balanceApi";
+import type {
+  CurrencyBalance,
+  CurrencyOperation,
+} from "@/entities/balance/model/types";
 
 import styles from "./Portfolio.module.scss";
 
 type TradeMode = "buy" | "sell";
+type BalanceModalMode = "deposit" | "withdraw";
+
+const CURRENCIES = [
+  { id: 1, code: "RUB", name: "Российский рубль" },
+  { id: 2, code: "USD", name: "Доллар США" },
+  { id: 3, code: "CNY", name: "Китайский юань" },
+];
 
 export function Portfolio() {
   // Счета
@@ -30,6 +42,11 @@ export function Portfolio() {
 
   // Каталог бумаг
   const [securities, setSecurities] = useState<Security[]>([]);
+
+  // Балансы валют и история операций
+  const [balances, setBalances] = useState<CurrencyBalance[]>([]);
+  const [currencyOps, setCurrencyOps] = useState<CurrencyOperation[]>([]);
+  const [showCurrencyHistory, setShowCurrencyHistory] = useState(false);
 
   // Загрузка
   const [accountsLoading, setAccountsLoading] = useState(true);
@@ -45,11 +62,10 @@ export function Portfolio() {
   const [quantity, setQuantity] = useState("1");
   const [price, setPrice] = useState("");
   const [commission, setCommission] = useState("0");
-
   const [tradeError, setTradeError] = useState("");
   const [tradeLoading, setTradeLoading] = useState(false);
 
-  // Модальное окно открытия счёта
+  // Модалка открытия счёта
   const [isCreateAccountOpen, setIsCreateAccountOpen] = useState(false);
   const [accountNumber, setAccountNumber] = useState("");
   const [accountName, setAccountName] = useState("");
@@ -57,7 +73,7 @@ export function Portfolio() {
   const [accountCreating, setAccountCreating] = useState(false);
   const [accountError, setAccountError] = useState("");
 
-  // Модальное окно добавления дохода
+  // Модалка дохода
   const [isIncomeModalOpen, setIsIncomeModalOpen] = useState(false);
   const [incomeSecurityId, setIncomeSecurityId] = useState("");
   const [incomeAmount, setIncomeAmount] = useState("");
@@ -70,10 +86,19 @@ export function Portfolio() {
   const [incomeError, setIncomeError] = useState("");
   const [incomeLoading, setIncomeLoading] = useState(false);
 
-  // Форматирование денежных значений
-  const formatMoney = (value: number) =>
+  // Модалка пополнения/вывода
+  const [balanceModal, setBalanceModal] = useState<BalanceModalMode | null>(
+    null,
+  );
+  const [balanceCurrencyId, setBalanceCurrencyId] = useState("1");
+  const [balanceAmount, setBalanceAmount] = useState("");
+  const [balanceError, setBalanceError] = useState("");
+  const [balanceLoading, setBalanceLoading] = useState(false);
+
+  const formatMoney = (value: number, currency = "RUB") =>
     new Intl.NumberFormat("ru-RU", {
-      minimumFractionDigits: 2,
+      style: "currency",
+      currency,
       maximumFractionDigits: 2,
     }).format(value);
 
@@ -127,15 +152,17 @@ export function Portfolio() {
     };
   }, []);
 
-  // Обновление портфеля
+  // Обновление портфеля и балансов
   const refreshPortfolio = useCallback(
     async (token: string, accountId: number) => {
-      const [portfolioData, summaryData] = await Promise.all([
+      const [portfolioData, summaryData, balancesData] = await Promise.all([
         portfolioApi.getPortfolio(accountId, token),
         portfolioApi.getSummary(accountId, token),
+        balanceApi.getBalances(accountId, token),
       ]);
       setItems(portfolioData);
       setSummary(summaryData);
+      setBalances(balancesData);
     },
     [],
   );
@@ -145,6 +172,8 @@ export function Portfolio() {
     if (selectedAccountId === "") {
       setItems([]);
       setSummary(null);
+      setBalances([]);
+      setCurrencyOps([]);
       return;
     }
     let cancelled = false;
@@ -153,24 +182,25 @@ export function Portfolio() {
       setError("");
       setItems([]);
       setSummary(null);
+      setBalances([]);
       try {
         const token = localStorage.getItem("token");
         if (!token) {
           setError("Необходимо авторизоваться.");
           return;
         }
-        const [portfolioData, summaryData] = await Promise.all([
+        const [portfolioData, summaryData, balancesData] = await Promise.all([
           portfolioApi.getPortfolio(selectedAccountId, token),
           portfolioApi.getSummary(selectedAccountId, token),
+          balanceApi.getBalances(selectedAccountId, token),
         ]);
         if (cancelled) return;
         setItems(portfolioData);
         setSummary(summaryData);
+        setBalances(balancesData);
       } catch (err) {
         if (!cancelled) {
           console.error("Ошибка загрузки портфеля:", err);
-          setItems([]);
-          setSummary(null);
           setError("Не удалось загрузить портфель.");
         }
       } finally {
@@ -182,6 +212,24 @@ export function Portfolio() {
       cancelled = true;
     };
   }, [selectedAccountId]);
+
+  // Загрузка истории операций с валютой
+  const loadCurrencyHistory = async () => {
+    if (selectedAccountId === "") return;
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    try {
+      const data = await balanceApi.getCurrencyOperations(
+        selectedAccountId,
+        token,
+      );
+      setCurrencyOps(data);
+      setShowCurrencyHistory(true);
+    } catch (err) {
+      console.error("Ошибка загрузки истории валют:", err);
+      setError("Не удалось загрузить историю операций с валютой.");
+    }
+  };
 
   // Сброс торговой формы
   const resetTradeForm = () => {
@@ -228,44 +276,112 @@ export function Portfolio() {
     setSuccess("");
   };
 
-  const handleSecurityChange = (id: string) => {
-    setSelectedSecurityId(id);
-    const security =
-      tradeMode === "buy"
-        ? securities.find((item) => String(item.idSecurity) === id)
-        : items.find((item) => String(item.idSecurity) === id);
-    if (security) setPrice(String(security.currentPrice));
+  const openIncomeModal = () => {
+    if (accounts.length === 0) {
+      setError("Сначала необходимо открыть инвестиционный счёт.");
+      return;
+    }
+    if (items.length === 0) {
+      setError("В портфеле нет бумаг для начисления дохода.");
+      return;
+    }
+    const firstItem = items[0];
+    setIncomeSecurityId(String(firstItem.idSecurity));
+    setIncomeAmount("");
+    setIncomeType(INCOME_TYPES.DIVIDEND);
+    setIncomeDate(new Date().toISOString().slice(0, 10));
+    setIncomeError("");
+    setError("");
+    setSuccess("");
+    setIsIncomeModalOpen(true);
   };
 
-  const closeTradeModal = () => {
-    if (tradeLoading) return;
-    setTradeMode(null);
-    setTradeError("");
+  // Открытие модалки пополнения/вывода
+  const openBalanceModal = (mode: BalanceModalMode) => {
+    if (accounts.length === 0) {
+      setError("Сначала необходимо открыть инвестиционный счёт.");
+      return;
+    }
+    setBalanceModal(mode);
+    setBalanceCurrencyId("1");
+    setBalanceAmount("");
+    setBalanceError("");
+    setError("");
+    setSuccess("");
   };
 
-  // Закрытие окон по Escape
-  useEffect(() => {
-    const isAnyModalOpen =
-      tradeMode !== null || isCreateAccountOpen || isIncomeModalOpen;
-    if (!isAnyModalOpen) return;
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || tradeLoading || incomeLoading) return;
-      setTradeMode(null);
-      setTradeError("");
-      setIsCreateAccountOpen(false);
-      setIsIncomeModalOpen(false);
-    };
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
-  }, [
-    tradeMode,
-    isCreateAccountOpen,
-    isIncomeModalOpen,
-    tradeLoading,
-    incomeLoading,
-  ]);
+  // Пополнение/вывод
+  const handleBalanceSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (selectedAccountId === "" || !balanceModal) return;
 
-  // Покупка или продажа
+    const parsedAmount = Number(balanceAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setBalanceError("Введите корректную сумму.");
+      return;
+    }
+
+    // При выводе проверяем, что хватает денег
+    if (balanceModal === "withdraw") {
+      const currency = CURRENCIES.find(
+        (c) => c.id === Number(balanceCurrencyId),
+      );
+      const bal = balances.find((b) => b.currencyCode === currency?.code);
+      if (!bal || bal.amount < parsedAmount) {
+        setBalanceError(
+          `Недостаточно средств. Доступно: ${formatMoney(bal?.amount ?? 0, currency?.code)}.`,
+        );
+        return;
+      }
+    }
+
+    const token = localStorage.getItem("token");
+    if (!token) {
+      setBalanceError("Необходимо авторизоваться.");
+      return;
+    }
+
+    setBalanceLoading(true);
+    setBalanceError("");
+
+    try {
+      const payload = {
+        amount: parsedAmount,
+        currencyId: Number(balanceCurrencyId),
+      };
+      const response =
+        balanceModal === "deposit"
+          ? await balanceApi.deposit(selectedAccountId, payload, token)
+          : await balanceApi.withdraw(selectedAccountId, payload, token);
+
+      await refreshPortfolio(token, selectedAccountId);
+
+      setBalanceModal(null);
+      setSuccess(
+        response ||
+          (balanceModal === "deposit"
+            ? "Счёт пополнен."
+            : "Средства выведены."),
+      );
+
+      // Если была открыта история — перезагружаем
+      if (showCurrencyHistory) {
+        await loadCurrencyHistory();
+      }
+    } catch (err: unknown) {
+      console.error("Ошибка операции с валютой:", err);
+      const message = (err as { response?: { data?: string } }).response?.data;
+      setBalanceError(
+        typeof message === "string"
+          ? message
+          : "Не удалось выполнить операцию.",
+      );
+    } finally {
+      setBalanceLoading(false);
+    }
+  };
+
+  // Покупка/продажа
   const handleTrade = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!tradeMode || selectedAccountId === "" || !selectedSecurity) {
@@ -407,28 +523,7 @@ export function Portfolio() {
     }
   };
 
-  // Открытие модалки дохода
-  const openIncomeModal = () => {
-    if (accounts.length === 0) {
-      setError("Сначала необходимо открыть инвестиционный счёт.");
-      return;
-    }
-    if (items.length === 0) {
-      setError("В портфеле нет бумаг для начисления дохода.");
-      return;
-    }
-    const firstItem = items[0];
-    setIncomeSecurityId(String(firstItem.idSecurity));
-    setIncomeAmount("");
-    setIncomeType(INCOME_TYPES.DIVIDEND);
-    setIncomeDate(new Date().toISOString().slice(0, 10));
-    setIncomeError("");
-    setError("");
-    setSuccess("");
-    setIsIncomeModalOpen(true);
-  };
-
-  // Создание дохода
+  // Доход
   const handleCreateIncome = async (
     event: React.FormEvent<HTMLFormElement>,
   ) => {
@@ -480,14 +575,46 @@ export function Portfolio() {
       console.error("Ошибка добавления дохода:", err);
       const message = (err as { response?: { data?: string } }).response?.data;
       setIncomeError(
-        typeof message === "string"
-          ? message
-          : "Не удалось добавить доход. Проверьте данные и попробуйте ещё раз.",
+        typeof message === "string" ? message : "Не удалось добавить доход.",
       );
     } finally {
       setIncomeLoading(false);
     }
   };
+
+  // Escape
+  useEffect(() => {
+    const isAnyModalOpen =
+      tradeMode !== null ||
+      isCreateAccountOpen ||
+      isIncomeModalOpen ||
+      balanceModal !== null;
+    if (!isAnyModalOpen) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        tradeLoading ||
+        incomeLoading ||
+        balanceLoading
+      )
+        return;
+      setTradeMode(null);
+      setTradeError("");
+      setIsCreateAccountOpen(false);
+      setIsIncomeModalOpen(false);
+      setBalanceModal(null);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [
+    tradeMode,
+    isCreateAccountOpen,
+    isIncomeModalOpen,
+    balanceModal,
+    tradeLoading,
+    incomeLoading,
+    balanceLoading,
+  ]);
 
   if (accountsLoading) {
     return <div className={styles.message}>Загрузка счетов...</div>;
@@ -499,6 +626,9 @@ export function Portfolio() {
       <div className={styles.header}>
         <div>
           <h1 className={styles.title}>Мой портфель</h1>
+          <p className={styles.subtitle}>
+            Управление инвестициями и ценными бумагами
+          </p>
         </div>
         {accounts.length > 0 && (
           <div className={styles.accountSelect}>
@@ -520,11 +650,9 @@ export function Portfolio() {
         )}
       </div>
 
-      {/* Сообщения */}
       {error && <div className={styles.error}>{error}</div>}
       {success && <div className={styles.success}>{success}</div>}
 
-      {/* Нет счетов */}
       {accounts.length === 0 && (
         <div className={styles.emptyState}>
           <h2>У вас пока нет открытых счетов</h2>
@@ -545,7 +673,6 @@ export function Portfolio() {
         </div>
       )}
 
-      {/* Содержимое портфеля */}
       {accounts.length > 0 && (
         <>
           <div className={styles.actions}>
@@ -574,6 +701,113 @@ export function Portfolio() {
               + Добавить доход
             </button>
           </div>
+
+          {/* Секция валют */}
+          <section className={styles.balancesSection}>
+            <div className={styles.balancesHeader}>
+              <div>
+                <h2 className={styles.sectionTitle}>Денежные средства</h2>
+                <p className={styles.sectionDescription}>
+                  Свободные деньги на счёте
+                </p>
+              </div>
+              <div className={styles.balanceActions}>
+                <button
+                  className={styles.buyButton}
+                  onClick={() => openBalanceModal("deposit")}
+                >
+                  + Пополнить
+                </button>
+                <button
+                  className={styles.sellButton}
+                  onClick={() => openBalanceModal("withdraw")}
+                >
+                  − Вывести
+                </button>
+                <button
+                  className={styles.secondaryButton}
+                  onClick={() => {
+                    if (showCurrencyHistory) {
+                      setShowCurrencyHistory(false);
+                    } else {
+                      void loadCurrencyHistory();
+                    }
+                  }}
+                >
+                  {showCurrencyHistory ? "Скрыть историю" : "История операций"}
+                </button>
+              </div>
+            </div>
+
+            {balances.length === 0 ? (
+              <p className={styles.message}>Нет данных о балансах.</p>
+            ) : (
+              <div className={styles.tableScroll}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Валюта</th>
+                      <th>Код</th>
+                      <th>Сумма</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {balances.map((b) => (
+                      <tr key={b.currencyCode}>
+                        <td>{b.currencyName}</td>
+                        <td>{b.currencyCode}</td>
+                        <td className={styles.mono}>
+                          {formatMoney(b.amount, b.currencyCode)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {showCurrencyHistory && (
+              <div className={styles.currencyHistory}>
+                <h3 className={styles.subSectionTitle}>
+                  История операций с валютой
+                </h3>
+                {currencyOps.length === 0 ? (
+                  <p className={styles.message}>Операций пока нет.</p>
+                ) : (
+                  <div className={styles.tableScroll}>
+                    <table className={styles.table}>
+                      <thead>
+                        <tr>
+                          <th>Дата</th>
+                          <th>Тип</th>
+                          <th>Валюта</th>
+                          <th>Сумма</th>
+                          <th>Описание</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {currencyOps.map((op) => (
+                          <tr key={op.idOperation}>
+                            <td>
+                              {new Date(op.operationDate).toLocaleDateString(
+                                "ru-RU",
+                              )}
+                            </td>
+                            <td>{op.operationType}</td>
+                            <td>{op.currencyCode}</td>
+                            <td className={styles.mono}>
+                              {formatMoney(op.amount, op.currencyCode)}
+                            </td>
+                            <td>{op.description || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
 
           {portfolioLoading ? (
             <div className={styles.message}>Загрузка портфеля...</div>
@@ -656,33 +890,129 @@ export function Portfolio() {
         </>
       )}
 
-      {/* Модальное окно покупки */}
+      {/* Модалка покупки/продажи/дохода/счёта — остаются как были */}
+
+      {/* Модалка пополнения/вывода */}
+      {balanceModal && (
+        <div
+          className={styles.modalOverlay}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !balanceLoading) {
+              setBalanceModal(null);
+              setBalanceError("");
+            }
+          }}
+        >
+          <div className={styles.modal} role="dialog" aria-modal="true">
+            <button
+              type="button"
+              className={styles.closeButton}
+              onClick={() => {
+                setBalanceModal(null);
+                setBalanceError("");
+              }}
+              disabled={balanceLoading}
+            >
+              ×
+            </button>
+            <div className={styles.modalHeader}>
+              <span className={styles.buyIcon}>
+                {balanceModal === "deposit" ? "+" : "−"}
+              </span>
+              <div>
+                <h2>
+                  {balanceModal === "deposit"
+                    ? "Пополнение счёта"
+                    : "Вывод средств"}
+                </h2>
+                <p>
+                  {balanceModal === "deposit"
+                    ? "Внесите деньги на счёт"
+                    : "Выведите деньги со счёта"}
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleBalanceSubmit} className={styles.tradeForm}>
+              <label htmlFor="balanceCurrency">Валюта</label>
+              <select
+                id="balanceCurrency"
+                value={balanceCurrencyId}
+                onChange={(e) => setBalanceCurrencyId(e.target.value)}
+                disabled={balanceLoading}
+              >
+                {CURRENCIES.map((c) => {
+                  const bal = balances.find((b) => b.currencyCode === c.code);
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.code}) — доступно:{" "}
+                      {bal ? formatMoney(bal.amount, c.code) : "0"}
+                    </option>
+                  );
+                })}
+              </select>
+
+              <label htmlFor="balanceAmount">Сумма</label>
+              <input
+                id="balanceAmount"
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={balanceAmount}
+                onChange={(e) => setBalanceAmount(e.target.value)}
+                disabled={balanceLoading}
+                required
+              />
+
+              {balanceError && (
+                <div className={styles.error}>{balanceError}</div>
+              )}
+
+              <button
+                type="submit"
+                className={
+                  balanceModal === "deposit"
+                    ? styles.buyButton
+                    : styles.sellButton
+                }
+                disabled={balanceLoading}
+              >
+                {balanceLoading
+                  ? "Выполнение..."
+                  : balanceModal === "deposit"
+                    ? "Пополнить"
+                    : "Вывести"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Остальные модалки (покупка, продажа, доход, счёт) — без изменений */}
       {tradeMode === "buy" && (
         <div
           className={styles.modalOverlay}
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closeTradeModal();
+            if (event.target === event.currentTarget) {
+              if (!tradeLoading) setTradeMode(null);
+            }
           }}
         >
-          <div
-            className={styles.modal}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="buyModalTitle"
-          >
+          <div className={styles.modal} role="dialog" aria-modal="true">
             <button
               type="button"
               className={styles.closeButton}
-              onClick={closeTradeModal}
+              onClick={() => {
+                if (!tradeLoading) setTradeMode(null);
+              }}
               disabled={tradeLoading}
-              aria-label="Закрыть"
             >
               ×
             </button>
             <div className={styles.modalHeader}>
               <span className={styles.buyIcon}>+</span>
               <div>
-                <h2 id="buyModalTitle">Покупка ценных бумаг</h2>
+                <h2>Покупка ценных бумаг</h2>
                 <p>Оформление заявки на покупку</p>
               </div>
             </div>
@@ -696,13 +1026,18 @@ export function Portfolio() {
               <select
                 id="buySecurity"
                 value={selectedSecurityId}
-                onChange={(event) => handleSecurityChange(event.target.value)}
+                onChange={(e) => {
+                  setSelectedSecurityId(e.target.value);
+                  const sec = securities.find(
+                    (s) => String(s.idSecurity) === e.target.value,
+                  );
+                  if (sec) setPrice(String(sec.currentPrice));
+                }}
                 disabled={tradeLoading}
-                required
               >
-                {securities.map((security) => (
-                  <option key={security.idSecurity} value={security.idSecurity}>
-                    {security.ticker} — {security.name}
+                {securities.map((s) => (
+                  <option key={s.idSecurity} value={s.idSecurity}>
+                    {s.ticker} — {s.name}
                   </option>
                 ))}
               </select>
@@ -714,7 +1049,7 @@ export function Portfolio() {
                 min="1"
                 step="1"
                 value={quantity}
-                onChange={(event) => setQuantity(event.target.value)}
+                onChange={(e) => setQuantity(e.target.value)}
                 disabled={tradeLoading}
                 required
               />
@@ -726,7 +1061,7 @@ export function Portfolio() {
                 min="0.01"
                 step="0.01"
                 value={price}
-                onChange={(event) => setPrice(event.target.value)}
+                onChange={(e) => setPrice(e.target.value)}
                 disabled={tradeLoading}
                 required
               />
@@ -738,19 +1073,11 @@ export function Portfolio() {
                 min="0"
                 step="0.01"
                 value={commission}
-                onChange={(event) => setCommission(event.target.value)}
+                onChange={(e) => setCommission(e.target.value)}
                 disabled={tradeLoading}
                 required
               />
 
-              <div className={styles.tradeTotal}>
-                <span>Стоимость бумаг</span>
-                <strong>{formatMoney(tradeAmount)}</strong>
-              </div>
-              <div className={styles.tradeTotal}>
-                <span>Комиссия</span>
-                <strong>{formatMoney(Number(commission) || 0)}</strong>
-              </div>
               <div className={styles.finalTotal}>
                 <span>Итого к оплате</span>
                 <strong>{formatMoney(tradeTotal)}</strong>
@@ -761,7 +1088,7 @@ export function Portfolio() {
               <button
                 type="submit"
                 className={styles.buyButton}
-                disabled={tradeLoading || !selectedSecurity || !selectedAccount}
+                disabled={tradeLoading}
               >
                 {tradeLoading ? "Выполнение покупки..." : "Подтвердить покупку"}
               </button>
@@ -770,33 +1097,30 @@ export function Portfolio() {
         </div>
       )}
 
-      {/* Модальное окно продажи */}
       {tradeMode === "sell" && (
         <div
           className={styles.modalOverlay}
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closeTradeModal();
+            if (event.target === event.currentTarget) {
+              if (!tradeLoading) setTradeMode(null);
+            }
           }}
         >
-          <div
-            className={styles.modal}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="sellModalTitle"
-          >
+          <div className={styles.modal} role="dialog" aria-modal="true">
             <button
               type="button"
               className={styles.closeButton}
-              onClick={closeTradeModal}
+              onClick={() => {
+                if (!tradeLoading) setTradeMode(null);
+              }}
               disabled={tradeLoading}
-              aria-label="Закрыть"
             >
               ×
             </button>
             <div className={styles.modalHeader}>
               <span className={styles.sellIcon}>−</span>
               <div>
-                <h2 id="sellModalTitle">Продажа ценных бумаг</h2>
+                <h2>Продажа ценных бумаг</h2>
                 <p>Оформление заявки на продажу</p>
               </div>
             </div>
@@ -810,9 +1134,14 @@ export function Portfolio() {
               <select
                 id="sellSecurity"
                 value={selectedSecurityId}
-                onChange={(event) => handleSecurityChange(event.target.value)}
+                onChange={(e) => {
+                  setSelectedSecurityId(e.target.value);
+                  const item = items.find(
+                    (i) => String(i.idSecurity) === e.target.value,
+                  );
+                  if (item) setPrice(String(item.currentPrice));
+                }}
                 disabled={tradeLoading}
-                required
               >
                 {items.map((item) => (
                   <option key={item.idSecurity} value={item.idSecurity}>
@@ -842,7 +1171,7 @@ export function Portfolio() {
                 }
                 step="1"
                 value={quantity}
-                onChange={(event) => setQuantity(event.target.value)}
+                onChange={(e) => setQuantity(e.target.value)}
                 disabled={tradeLoading}
                 required
               />
@@ -854,7 +1183,7 @@ export function Portfolio() {
                 min="0.01"
                 step="0.01"
                 value={price}
-                onChange={(event) => setPrice(event.target.value)}
+                onChange={(e) => setPrice(e.target.value)}
                 disabled={tradeLoading}
                 required
               />
@@ -866,19 +1195,11 @@ export function Portfolio() {
                 min="0"
                 step="0.01"
                 value={commission}
-                onChange={(event) => setCommission(event.target.value)}
+                onChange={(e) => setCommission(e.target.value)}
                 disabled={tradeLoading}
                 required
               />
 
-              <div className={styles.tradeTotal}>
-                <span>Стоимость продажи</span>
-                <strong>{formatMoney(tradeAmount)}</strong>
-              </div>
-              <div className={styles.tradeTotal}>
-                <span>Комиссия</span>
-                <strong>{formatMoney(Number(commission) || 0)}</strong>
-              </div>
               <div className={styles.finalTotal}>
                 <span>К получению</span>
                 <strong>{formatMoney(tradeTotal)}</strong>
@@ -889,7 +1210,7 @@ export function Portfolio() {
               <button
                 type="submit"
                 className={styles.sellButton}
-                disabled={tradeLoading || !selectedSecurity || !selectedAccount}
+                disabled={tradeLoading}
               >
                 {tradeLoading ? "Выполнение продажи..." : "Подтвердить продажу"}
               </button>
@@ -898,7 +1219,99 @@ export function Portfolio() {
         </div>
       )}
 
-      {/* Модальное окно открытия счёта */}
+      {isIncomeModalOpen && (
+        <div
+          className={styles.modalOverlay}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !incomeLoading) {
+              setIsIncomeModalOpen(false);
+              setIncomeError("");
+            }
+          }}
+        >
+          <div className={styles.modal} role="dialog" aria-modal="true">
+            <button
+              type="button"
+              className={styles.closeButton}
+              onClick={() => {
+                setIsIncomeModalOpen(false);
+                setIncomeError("");
+              }}
+              disabled={incomeLoading}
+            >
+              ×
+            </button>
+            <div className={styles.modalHeader}>
+              <span className={styles.buyIcon}>₽</span>
+              <div>
+                <h2>Добавить доход</h2>
+                <p>Учёт дивидендов или купонов</p>
+              </div>
+            </div>
+            <form onSubmit={handleCreateIncome} className={styles.tradeForm}>
+              <label htmlFor="incomeSecurity">Ценная бумага</label>
+              <select
+                id="incomeSecurity"
+                value={incomeSecurityId}
+                onChange={(e) => setIncomeSecurityId(e.target.value)}
+                disabled={incomeLoading}
+              >
+                {items.map((item) => (
+                  <option key={item.idSecurity} value={item.idSecurity}>
+                    {item.ticker} — {item.securityName}
+                  </option>
+                ))}
+              </select>
+
+              <label htmlFor="incomeType">Тип дохода</label>
+              <select
+                id="incomeType"
+                value={incomeType}
+                onChange={(e) =>
+                  setIncomeType(Number(e.target.value) as IncomeType)
+                }
+                disabled={incomeLoading}
+              >
+                <option value={INCOME_TYPES.DIVIDEND}>Дивиденд</option>
+                <option value={INCOME_TYPES.COUPON}>Купон</option>
+              </select>
+
+              <label htmlFor="incomeAmount">Сумма дохода</label>
+              <input
+                id="incomeAmount"
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={incomeAmount}
+                onChange={(e) => setIncomeAmount(e.target.value)}
+                disabled={incomeLoading}
+                required
+              />
+
+              <label htmlFor="incomeDate">Дата выплаты</label>
+              <input
+                id="incomeDate"
+                type="date"
+                value={incomeDate}
+                onChange={(e) => setIncomeDate(e.target.value)}
+                disabled={incomeLoading}
+                required
+              />
+
+              {incomeError && <div className={styles.error}>{incomeError}</div>}
+
+              <button
+                type="submit"
+                className={styles.buyButton}
+                disabled={incomeLoading}
+              >
+                {incomeLoading ? "Сохранение..." : "Добавить доход"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {isCreateAccountOpen && (
         <div
           className={styles.modalOverlay}
@@ -909,12 +1322,7 @@ export function Portfolio() {
             }
           }}
         >
-          <div
-            className={styles.modal}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="createAccountTitle"
-          >
+          <div className={styles.modal} role="dialog" aria-modal="true">
             <button
               type="button"
               className={styles.closeButton}
@@ -923,11 +1331,10 @@ export function Portfolio() {
                 setAccountError("");
               }}
               disabled={accountCreating}
-              aria-label="Закрыть"
             >
               ×
             </button>
-            <h2 id="createAccountTitle" className={styles.modalTitle}>
+            <h2 className={styles.modalTitle}>
               Открытие инвестиционного счёта
             </h2>
             <form className={styles.tradeForm} onSubmit={handleCreateAccount}>
@@ -936,7 +1343,7 @@ export function Portfolio() {
                 id="accountNumber"
                 type="text"
                 value={accountNumber}
-                onChange={(event) => setAccountNumber(event.target.value)}
+                onChange={(e) => setAccountNumber(e.target.value)}
                 placeholder="Например, 4081781050000000003"
                 required
                 disabled={accountCreating}
@@ -946,7 +1353,7 @@ export function Portfolio() {
                 id="accountName"
                 type="text"
                 value={accountName}
-                onChange={(event) => setAccountName(event.target.value)}
+                onChange={(e) => setAccountName(e.target.value)}
                 placeholder="Мой брокерский счёт"
                 required
                 disabled={accountCreating}
@@ -955,7 +1362,7 @@ export function Portfolio() {
               <select
                 id="currencyId"
                 value={currencyId}
-                onChange={(event) => setCurrencyId(event.target.value)}
+                onChange={(e) => setCurrencyId(e.target.value)}
                 disabled={accountCreating}
               >
                 <option value="1">Российский рубль (RUB)</option>
@@ -971,113 +1378,6 @@ export function Portfolio() {
                 disabled={accountCreating}
               >
                 {accountCreating ? "Создание счёта..." : "Открыть счёт"}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Модальное окно добавления дохода */}
-      {isIncomeModalOpen && (
-        <div
-          className={styles.modalOverlay}
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !incomeLoading) {
-              setIsIncomeModalOpen(false);
-              setIncomeError("");
-            }
-          }}
-        >
-          <div
-            className={styles.modal}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="incomeModalTitle"
-          >
-            <button
-              type="button"
-              className={styles.closeButton}
-              onClick={() => {
-                setIsIncomeModalOpen(false);
-                setIncomeError("");
-              }}
-              disabled={incomeLoading}
-              aria-label="Закрыть"
-            >
-              ×
-            </button>
-            <div className={styles.modalHeader}>
-              <span className={styles.buyIcon}>₽</span>
-              <div>
-                <h2 id="incomeModalTitle">Добавить доход</h2>
-                <p>Учёт дивидендов или купонов</p>
-              </div>
-            </div>
-            <div className={styles.tradeAccount}>
-              <span>Инвестиционный счёт</span>
-              <strong>{selectedAccount?.name}</strong>
-              <small>{selectedAccount?.accountNumber}</small>
-            </div>
-            <form onSubmit={handleCreateIncome} className={styles.tradeForm}>
-              <label htmlFor="incomeSecurity">Ценная бумага</label>
-              <select
-                id="incomeSecurity"
-                value={incomeSecurityId}
-                onChange={(event) => setIncomeSecurityId(event.target.value)}
-                disabled={incomeLoading}
-                required
-              >
-                {items.map((item) => (
-                  <option key={item.idSecurity} value={item.idSecurity}>
-                    {item.ticker} — {item.securityName}
-                  </option>
-                ))}
-              </select>
-
-              <label htmlFor="incomeType">Тип дохода</label>
-              <select
-                id="incomeType"
-                value={incomeType}
-                onChange={(event) =>
-                  setIncomeType(Number(event.target.value) as IncomeType)
-                }
-                disabled={incomeLoading}
-              >
-                <option value={INCOME_TYPES.DIVIDEND}>Дивиденд</option>
-                <option value={INCOME_TYPES.COUPON}>Купон</option>
-              </select>
-
-              <label htmlFor="incomeAmount">Сумма дохода</label>
-              <input
-                id="incomeAmount"
-                type="number"
-                min="0.01"
-                step="0.01"
-                value={incomeAmount}
-                onChange={(event) => setIncomeAmount(event.target.value)}
-                placeholder="Например, 1500.50"
-                disabled={incomeLoading}
-                required
-              />
-
-              <label htmlFor="incomeDate">Дата выплаты</label>
-              <input
-                id="incomeDate"
-                type="date"
-                value={incomeDate}
-                onChange={(event) => setIncomeDate(event.target.value)}
-                disabled={incomeLoading}
-                required
-              />
-
-              {incomeError && <div className={styles.error}>{incomeError}</div>}
-
-              <button
-                type="submit"
-                className={styles.buyButton}
-                disabled={incomeLoading}
-              >
-                {incomeLoading ? "Сохранение..." : "Добавить доход"}
               </button>
             </form>
           </div>

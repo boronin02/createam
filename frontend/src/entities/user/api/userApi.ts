@@ -9,4 +9,15 @@ export const userApi = {
     });
     return response.data;
   },
+  updateMe: async (
+    data: Partial<CurrentUser>,
+    token?: string | null,
+  ): Promise<CurrentUser> => {
+    const response = await axiosInstance.put<CurrentUser>(
+      "/api/auth/me",
+      data,
+      { headers: authHeaders(token) },
+    );
+    return response.data;
+  },
 };

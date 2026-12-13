@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import axios from "axios";
-
 import { reportApi } from "@/entities/report/api/reportApi";
 import styles from "./Reports.module.scss";
 
@@ -30,50 +29,66 @@ const reportLoaders = {
   commissions: reportApi.getCommissions,
 };
 
-// Словарь для перевода ключей JSON в человекочитаемые заголовки
+// Словарь заголовков (убираем лишние id)
 const columnTitles: Record<string, string> = {
-  id_operation: "ID операции",
   operation_date: "Дата",
-  account_number: "Счет",
-  operation_type: "Тип операции",
+  account_number: "Счёт",
+  operation_type: "Тип",
   ticker: "Тикер",
   security_name: "Наименование",
   quantity: "Кол-во",
   price: "Цена",
   total_amount: "Сумма",
   commission: "Комиссия",
-
-  id_payment: "ID выплаты",
   payment_date: "Дата",
   amount: "Сумма",
   income_type: "Тип дохода",
-
-  id_account: "ID счета",
   day: "Дата",
   total_commission: "Сумма комиссий",
   operations_count: "Кол-во операций",
+};
 
-  status: "Статус",
-  last_update: "Последнее обновление",
+// Какие столбцы показываем и в каком порядке
+const visibleColumns: Record<ReportType, string[]> = {
+  operations: [
+    "operation_date",
+    "account_number",
+    "operation_type",
+    "ticker",
+    "security_name",
+    "quantity",
+    "price",
+    "total_amount",
+    "commission",
+  ],
+  incomes: [
+    "payment_date",
+    "account_number",
+    "ticker",
+    "security_name",
+    "amount",
+    "income_type",
+  ],
+  freshness: [], // выводим как текст
+  commissions: [
+    "day",
+    "account_number",
+    "total_commission",
+    "operations_count",
+  ],
 };
 
 function formatValue(key: string, value: unknown): string {
   if (value === null || value === undefined) return "—";
-
-  // Форматируем дробные числа (цены, суммы)
   if (typeof value === "number" && !Number.isInteger(value)) {
     return new Intl.NumberFormat("ru-RU", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).format(value);
   }
-
-  // Форматируем целые числа (количество, суммы без копеек)
-  if (typeof value === "number" && Number.isInteger(value)) {
+  if (typeof value === "number") {
     return new Intl.NumberFormat("ru-RU").format(value);
   }
-
-  // Форматируем даты (если пришел ISO-формат с временем)
   if (
     key.includes("date") &&
     typeof value === "string" &&
@@ -81,135 +96,113 @@ function formatValue(key: string, value: unknown): string {
   ) {
     return new Date(value).toLocaleDateString("ru-RU");
   }
-
-  // Если это поле статуса — можно подсветить, но пока просто возвращаем строку
   return String(value);
-}
-
-function ReportTable({ data }: { data: unknown }) {
-  if (data === null || data === undefined) {
-    return <p className={styles.message}>Данные отсутствуют</p>;
-  }
-
-  const rows = Array.isArray(data) ? data : [data];
-
-  if (rows.length === 0) {
-    return <p className={styles.message}>Данные отсутствуют</p>;
-  }
-
-  // Если пришел не массив объектов (например, просто строка статуса)
-  if (
-    rows.some(
-      (item) =>
-        item === null || typeof item !== "object" || Array.isArray(item),
-    )
-  ) {
-    return (
-      <div className={styles.reportValues}>
-        {rows.map((item, index) => (
-          <pre key={index}>{String(item)}</pre>
-        ))}
-      </div>
-    );
-  }
-
-  // Собираем все уникальные ключи из всех объектов
-  const columns = Array.from(
-    new Set(
-      rows.flatMap((item) => Object.keys(item as Record<string, unknown>)),
-    ),
-  );
-
-  if (columns.length === 0) {
-    return <p className={styles.message}>Данные отсутствуют</p>;
-  }
-
-  return (
-    <div className={styles.tableWrapper}>
-      <table className={styles.table}>
-        <thead>
-          <tr>
-            {columns.map((column) => (
-              <th key={column}>{columnTitles[column] || column}</th>
-            ))}
-          </tr>
-        </thead>
-
-        <tbody>
-          {rows.map((item, index) => {
-            const row = item as Record<string, unknown>;
-
-            return (
-              <tr key={index}>
-                {columns.map((column) => (
-                  <td key={column}>{formatValue(column, row[column])}</td>
-                ))}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
 }
 
 export function Reports() {
   const router = useRouter();
-
   const [activeTab, setActiveTab] = useState<ReportType>("operations");
   const [data, setData] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // Сортировка: { column, direction }
+  const [sortColumn, setSortColumn] = useState<string | null>(null);
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
+
+  // Фильтр по датам (для операций и доходов)
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTill, setDateTill] = useState("");
+
   useEffect(() => {
     let cancelled = false;
-
     const fetchReport = async () => {
       const token = localStorage.getItem("token");
-
       if (!token) {
         router.replace("/auth");
         return;
       }
-
       try {
         setLoading(true);
         setError("");
         setData(null);
-
         const result = await reportLoaders[activeTab](token);
-
-        if (!cancelled) {
-          setData(result);
-        }
+        if (!cancelled) setData(result);
       } catch (err) {
         if (cancelled) return;
-
         if (axios.isAxiosError(err)) {
           if (err.response?.status === 401 || err.response?.status === 403) {
             localStorage.removeItem("token");
-            localStorage.removeItem("username");
             router.replace("/auth");
             return;
           }
-
           setError(err.response?.data?.message || "Не удалось загрузить отчёт");
         } else {
           setError("Произошла неизвестная ошибка");
         }
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     };
-
     fetchReport();
-
     return () => {
       cancelled = true;
     };
   }, [activeTab, router]);
+
+  // Нормализация данных в массив объектов
+  const rows = useMemo(() => {
+    if (!data) return [];
+    const arr = Array.isArray(data) ? data : [data];
+    return arr.filter((item) => item && typeof item === "object") as Record<
+      string,
+      unknown
+    >[];
+  }, [data]);
+
+  // Фильтр по датам (если есть соответствующее поле)
+  const filteredRows = useMemo(() => {
+    if (!dateFrom && !dateTill) return rows;
+    const dateKey =
+      activeTab === "operations"
+        ? "operation_date"
+        : activeTab === "incomes"
+          ? "payment_date"
+          : null;
+    if (!dateKey) return rows;
+    return rows.filter((row) => {
+      const val = String(row[dateKey] ?? "");
+      if (!val) return true;
+      const date = val.slice(0, 10);
+      if (dateFrom && date < dateFrom) return false;
+      if (dateTill && date > dateTill) return false;
+      return true;
+    });
+  }, [rows, dateFrom, dateTill, activeTab]);
+
+  // Сортировка
+  const sortedRows = useMemo(() => {
+    if (!sortColumn) return filteredRows;
+    return [...filteredRows].sort((a, b) => {
+      const av = a[sortColumn];
+      const bv = b[sortColumn];
+      if (av === bv) return 0;
+      const res = String(av ?? "") > String(bv ?? "") ? 1 : -1;
+      return sortDirection === "asc" ? res : -res;
+    });
+  }, [filteredRows, sortColumn, sortDirection]);
+
+  const handleSort = (column: string) => {
+    if (sortColumn === column) {
+      setSortDirection(sortDirection === "asc" ? "desc" : "asc");
+    } else {
+      setSortColumn(column);
+      setSortDirection("asc");
+    }
+  };
+
+  const columns = visibleColumns[activeTab];
+  const showDateFilter = activeTab === "operations" || activeTab === "incomes";
 
   return (
     <main className={styles.page}>
@@ -222,7 +215,12 @@ export function Reports() {
               key={tab.id}
               type="button"
               className={activeTab === tab.id ? styles.activeTab : styles.tab}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                setActiveTab(tab.id);
+                setSortColumn(null);
+                setDateFrom("");
+                setDateTill("");
+              }}
             >
               {tab.label}
             </button>
@@ -232,12 +230,80 @@ export function Reports() {
         <div className={styles.reportContent}>
           <h2 className={styles.reportTitle}>{reportTitles[activeTab]}</h2>
 
+          {showDateFilter && (
+            <div className={styles.filters}>
+              <label>
+                От
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                />
+              </label>
+              <label>
+                До
+                <input
+                  type="date"
+                  value={dateTill}
+                  onChange={(e) => setDateTill(e.target.value)}
+                />
+              </label>
+              {(dateFrom || dateTill) && (
+                <button
+                  className={styles.resetButton}
+                  onClick={() => {
+                    setDateFrom("");
+                    setDateTill("");
+                  }}
+                >
+                  Сбросить
+                </button>
+              )}
+            </div>
+          )}
+
           {loading ? (
             <p className={styles.message}>Загрузка отчёта...</p>
           ) : error ? (
             <p className={styles.error}>{error}</p>
+          ) : activeTab === "freshness" ? (
+            <div className={styles.reportValues}>
+              <pre>{JSON.stringify(data, null, 2)}</pre>
+            </div>
+          ) : sortedRows.length === 0 ? (
+            <p className={styles.message}>Данные отсутствуют</p>
           ) : (
-            <ReportTable data={data} />
+            <div className={styles.tableWrapper}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    {columns.map((col) => (
+                      <th
+                        key={col}
+                        onClick={() => handleSort(col)}
+                        className={styles.sortable}
+                      >
+                        {columnTitles[col] || col}
+                        {sortColumn === col && (
+                          <span className={styles.sortArrow}>
+                            {sortDirection === "asc" ? " ▲" : " ▼"}
+                          </span>
+                        )}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedRows.map((row, idx) => (
+                    <tr key={idx}>
+                      {columns.map((col) => (
+                        <td key={col}>{formatValue(col, row[col])}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       </div>

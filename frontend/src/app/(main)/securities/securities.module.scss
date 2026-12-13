@@ -21,72 +21,12 @@
     border-bottom: 1px solid #e5e7eb;
 }
 
-.eyebrow {
-    display: block;
-    margin-bottom: 6px;
-    color: #6b7280;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-}
-
 .title {
-    margin: 0 0 4px;
+    margin: 0;
     font-size: 26px;
     font-weight: 700;
     color: #000000;
     letter-spacing: -0.5px;
-}
-
-.subtitle {
-    margin: 0;
-    color: #6b7280;
-    font-size: 14px;
-}
-
-/* Кнопки в шапке и панелях */
-.refreshButton,
-.primaryButton,
-.secondaryButton,
-.filterButton,
-.activeFilter {
-    padding: 8px 16px;
-    border-radius: 4px;
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    transition:
-        background-color 0.15s,
-        border-color 0.15s;
-    font-family: inherit;
-
-    &:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-    }
-}
-
-.refreshButton,
-.secondaryButton {
-    border: 1px solid #d1d5db;
-    background: #ffffff;
-    color: #374151;
-
-    &:hover:not(:disabled) {
-        background: #f3f4f6;
-        border-color: #9ca3af;
-    }
-}
-
-.primaryButton {
-    border: 1px solid #003087;
-    background: #003087;
-    color: #ffffff;
-
-    &:hover:not(:disabled) {
-        background: #002060;
-    }
 }
 
 .statsGrid {
@@ -116,42 +56,7 @@
         color: #111827;
         font-variant-numeric: tabular-nums;
         line-height: 1.2;
-        margin-bottom: 4px;
     }
-
-    small {
-        color: #9ca3af;
-        font-size: 11px;
-    }
-}
-
-.syncPanel {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 16px 20px;
-    background: #f9fafb;
-    border: 1px solid #e5e7eb;
-    border-radius: 4px;
-    margin-bottom: 24px;
-
-    h2 {
-        margin: 0 0 4px;
-        font-size: 16px;
-        font-weight: 600;
-        color: #111827;
-    }
-
-    p {
-        margin: 0;
-        font-size: 13px;
-        color: #6b7280;
-    }
-}
-
-.syncButtons {
-    display: flex;
-    gap: 8px;
 }
 
 .catalogPanel {
@@ -165,16 +70,10 @@
     margin-bottom: 16px;
 
     h2 {
-        margin: 0 0 4px;
+        margin: 0;
         font-size: 18px;
         font-weight: 600;
         color: #111827;
-    }
-
-    p {
-        margin: 0;
-        font-size: 13px;
-        color: #6b7280;
     }
 }
 
@@ -207,9 +106,15 @@
 }
 
 .filterButton {
+    padding: 8px 16px;
     border: 1px solid #e5e7eb;
+    border-radius: 4px;
     background: #ffffff;
     color: #4b5563;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s;
 
     &:hover {
         background: #f3f4f6;
@@ -217,9 +122,14 @@
 }
 
 .activeFilter {
+    padding: 8px 16px;
     border: 1px solid #003087;
+    border-radius: 4px;
     background: #003087;
     color: #ffffff;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
 }
 
 .tableWrapper {
@@ -272,7 +182,6 @@
     }
 }
 
-/* Активная строка (когда открыты детали) */
 .rowActive {
     background: #eff6ff !important;
 
@@ -281,7 +190,6 @@
     }
 }
 
-/* Ячейка с деталями внутри таблицы */
 .detailsCell {
     padding: 0 !important;
     border-bottom: 1px solid #e5e7eb;
@@ -336,13 +244,12 @@
     font-size: 13px;
 }
 
-/* Цвета для изменений */
 .positive {
-    color: #16a34a !important; /* Зеленый как на MOEX */
+    color: #16a34a !important;
 }
 
 .negative {
-    color: #dc2626 !important; /* Красный как на MOEX */
+    color: #dc2626 !important;
 }
 
 .neutral {
@@ -387,6 +294,33 @@
     }
 }
 
+.showMoreWrapper {
+    display: flex;
+    justify-content: center;
+    margin-top: 20px;
+    padding-top: 20px;
+    border-top: 1px solid #e5e7eb;
+}
+
+.showMoreButton {
+    padding: 10px 24px;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+    background: #ffffff;
+    color: #003087;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+        background-color 0.15s,
+        border-color 0.15s;
+
+    &:hover {
+        background: #f3f4f6;
+        border-color: #9ca3af;
+    }
+}
+
 .expandedContent {
     padding: 24px;
     background: #ffffff;
@@ -400,7 +334,6 @@
     border: 1px solid #e5e7eb;
     border-radius: 4px;
     padding: 24px;
-    color: #111827;
 }
 
 .instrumentHead {
@@ -507,7 +440,12 @@
 }
 
 .chartTitleRow {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
     margin-bottom: 16px;
+    flex-wrap: wrap;
 }
 
 .chartTitle {
@@ -517,6 +455,51 @@
     color: #111827;
 }
 
+/* Бейдж доходности за период */
+.periodYieldBadge {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    padding: 8px 14px;
+    border-radius: 4px;
+    border: 1px solid #e5e7eb;
+    background: #f9fafb;
+    min-width: 160px;
+
+    span {
+        font-size: 11px;
+        color: #6b7280;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        font-weight: 600;
+    }
+
+    strong {
+        font-size: 18px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.2;
+        margin-top: 2px;
+    }
+
+    em {
+        font-style: normal;
+        font-size: 12px;
+        color: #6b7280;
+        font-variant-numeric: tabular-nums;
+        margin-top: 2px;
+    }
+}
+
+.positiveBadge strong {
+    color: #16a34a;
+}
+
+.negativeBadge strong {
+    color: #dc2626;
+}
+
+/* Табы периодов */
 .periodTabs {
     display: flex;
     gap: 0;
@@ -590,7 +573,7 @@
 }
 
 .chartArea {
-    fill: rgba(0, 48, 135, 0.05); /* Легкая заливка синим */
+    fill: rgba(0, 48, 135, 0.05);
 }
 
 .chartLine {
@@ -632,7 +615,6 @@
     padding-left: 92px;
 }
 
-/* Crosshair и Тултип */
 .crosshairLine {
     stroke: #6b7280;
     stroke-width: 1;
@@ -696,12 +678,6 @@
         grid-template-columns: repeat(2, 1fr);
     }
 
-    .syncPanel {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 16px;
-    }
-
     .instrumentStats {
         grid-template-columns: repeat(2, 1fr);
     }
@@ -760,37 +736,13 @@
     .closeButton {
         margin-left: 0;
     }
-}
 
-/* Контейнер для кнопки "Показать ещё" */
-.showMoreWrapper {
-    display: flex;
-    justify-content: center;
-    margin-top: 20px;
-    padding-top: 20px;
-    border-top: 1px solid #e5e7eb;
-}
-
-/* Кнопка "Показать ещё" в стиле MOEX */
-.showMoreButton {
-    padding: 10px 24px;
-    border: 1px solid #d1d5db;
-    border-radius: 4px;
-    background: #ffffff;
-    color: #003087;
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    transition:
-        background-color 0.15s,
-        border-color 0.15s;
-
-    &:hover:not(:disabled) {
-        background: #f3f4f6;
-        border-color: #9ca3af;
+    .chartTitleRow {
+        flex-direction: column;
+        align-items: stretch;
     }
 
-    &:active {
-        background: #e5e7eb;
+    .periodYieldBadge {
+        align-items: flex-start;
     }
 }

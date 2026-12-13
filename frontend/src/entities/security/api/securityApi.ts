@@ -1,13 +1,11 @@
-// securityApi.ts
 import { axiosInstance } from "@/shared/api/axiosInstance";
+import { authHeaders } from "@/shared/api/authHeaders"; // Убедись, что этот хелпер у тебя есть
 import type {
   Security,
   SecurityHistoryItem,
   SecurityHistoryParams,
+  SecurityPriceChange,
 } from "../model/types";
-
-const authHeaders = (token?: string | null) =>
-  token ? { Authorization: `Bearer ${token}` } : undefined;
 
 export const securityApi = {
   getAll: async (token?: string | null): Promise<Security[]> => {
@@ -40,13 +38,27 @@ export const securityApi = {
     return response.data;
   },
 
+  getPriceChange: async (
+    ticker: string,
+    from: string,
+    till: string,
+    token?: string | null,
+  ): Promise<SecurityPriceChange> => {
+    const response = await axiosInstance.get<SecurityPriceChange>(
+      `/api/securities/${encodeURIComponent(ticker)}/price-change`,
+      {
+        headers: authHeaders(token),
+        params: { from, till },
+      },
+    );
+    return response.data;
+  },
+
   sync: async (token?: string | null): Promise<string> => {
     const response = await axiosInstance.post<string>(
       "/api/securities/sync",
       null,
-      {
-        headers: authHeaders(token),
-      },
+      { headers: authHeaders(token) },
     );
     return response.data;
   },
@@ -55,9 +67,7 @@ export const securityApi = {
     const response = await axiosInstance.post<string>(
       "/api/securities/sync/market",
       null,
-      {
-        headers: authHeaders(token),
-      },
+      { headers: authHeaders(token) },
     );
     return response.data;
   },
@@ -66,9 +76,7 @@ export const securityApi = {
     const response = await axiosInstance.post<string>(
       "/api/securities/sync/bonds",
       null,
-      {
-        headers: authHeaders(token),
-      },
+      { headers: authHeaders(token) },
     );
     return response.data;
   },

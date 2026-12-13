@@ -5,6 +5,7 @@ import { securityApi } from "@/entities/security/api/securityApi";
 import type {
   Security,
   SecurityHistoryItem,
+  SecurityPriceChange,
 } from "@/entities/security/model/types";
 import styles from "./securities.module.scss";
 
@@ -22,17 +23,14 @@ const formatPrice = (value: number, currency = "RUB") =>
 const formatNumber = (value: number) =>
   new Intl.NumberFormat("ru-RU").format(value ?? 0);
 
-// Форматирование даты для тултипа и подписей
 const formatDateLabel = (value: string) => {
   if (!value) return "";
-  // Если есть время (например, "2026-12-08 10:00:00"), показываем дату и время
   if (value.includes(" ")) {
     const [datePart, timePart] = value.split(" ");
     const [year, month, day] = datePart.split("-");
     const [hour, minute] = timePart.split(":");
     return `${day}.${month}.${year} ${hour}:${minute}`;
   }
-  // Если только дата, показываем её
   const [year, month, day] = value.split("-");
   return `${day}.${month}.${year}`;
 };
@@ -47,18 +45,17 @@ const getSecurityCategory = (typeName: string): FilterType => {
   return "Акции";
 };
 
-// Конфигурация периодов с интервалами MOEX
 const PERIODS: {
   key: Period;
   label: string;
   days: number;
   interval: string;
 }[] = [
-  { key: "1d", label: "1 день", days: 1, interval: "1" }, // Часовые свечи
-  { key: "1w", label: "Неделя", days: 7, interval: "60" }, // Часовые (60 мин)
-  { key: "1m", label: "Месяц", days: 30, interval: "24" }, // Дневные
-  { key: "1y", label: "Год", days: 365, interval: "7" }, // Недельные
-  { key: "5y", label: "5 лет", days: 365 * 5, interval: "31" }, // Месячные
+  { key: "1d", label: "1 день", days: 1, interval: "1" },
+  { key: "1w", label: "Неделя", days: 7, interval: "60" },
+  { key: "1m", label: "Месяц", days: 30, interval: "24" },
+  { key: "1y", label: "Год", days: 365, interval: "7" },
+  { key: "5y", label: "5 лет", days: 365 * 5, interval: "31" },
 ];
 
 const isoDate = (d: Date) => d.toISOString().slice(0, 10);
@@ -69,7 +66,6 @@ const periodRange = (period: Period) => {
   const from = new Date();
 
   if (period === "1d") {
-    // Для "1 дня" берем вчерашний день, чтобы захватить полный торговый день
     from.setDate(from.getDate() - 1);
   } else {
     from.setDate(from.getDate() - p.days);
@@ -78,7 +74,7 @@ const periodRange = (period: Period) => {
   return { from: isoDate(from), till: isoDate(till) };
 };
 
-const PAGE_SIZE = 10; // Количество бумаг для отображения за один раз
+const PAGE_SIZE = 10;
 
 export default function SecuritiesPage() {
   const [securities, setSecurities] = useState<Security[]>([]);
@@ -86,12 +82,14 @@ export default function SecuritiesPage() {
     null,
   );
   const [history, setHistory] = useState<SecurityHistoryItem[]>([]);
+  const [priceChange, setPriceChange] = useState<SecurityPriceChange | null>(
+    null,
+  );
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<FilterType>("Все");
   const [period, setPeriod] = useState<Period>("1d");
 
-  // Сколько бумаг показывать
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const [loading, setLoading] = useState(true);
@@ -101,7 +99,6 @@ export default function SecuritiesPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  // Сброс пагинации при изменении поиска или фильтра
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
   }, [search, filter]);
@@ -132,7 +129,7 @@ export default function SecuritiesPage() {
     void loadSecurities();
   }, [loadSecurities]);
 
-  const loadHistory = useCallback(async (security: Security, p: Period) => {
+  const loadChartData = useCallback(async (security: Security, p: Period) => {
     const token = getToken();
     if (!token) return;
 
@@ -142,15 +139,22 @@ export default function SecuritiesPage() {
     try {
       setHistoryLoading(true);
       setHistory([]);
-      const data = await securityApi.getHistory(security.ticker, token, {
-        from,
-        till,
-        interval: periodConfig.interval,
-      });
-      setHistory(data);
+      setPriceChange(null);
+
+      const [historyData, changeData] = await Promise.all([
+        securityApi.getHistory(security.ticker, token, {
+          from,
+          till,
+          interval: periodConfig.interval,
+        }),
+        securityApi.getPriceChange(security.ticker, from, till, token),
+      ]);
+
+      setHistory(historyData);
+      setPriceChange(changeData);
     } catch (err) {
-      console.error("Ошибка истории:", err);
-      setError("Не удалось загрузить историю котировок.");
+      console.error("Ошибка данных графика:", err);
+      setError("Не удалось загрузить данные графика.");
     } finally {
       setHistoryLoading(false);
     }
@@ -163,16 +167,17 @@ export default function SecuritiesPage() {
       return;
     }
 
-    // Если кликнули на уже открытую бумагу — закрываем её
     if (selectedSecurity?.idSecurity === security.idSecurity) {
       setSelectedSecurity(null);
       setHistory([]);
+      setPriceChange(null);
       return;
     }
 
     setSelectedSecurity(security);
     setHistory([]);
-    setPeriod("1d"); // По умолчанию открываем 1 день
+    setPriceChange(null);
+    setPeriod("1d");
     setError("");
     setHistoryLoading(true);
 
@@ -180,16 +185,18 @@ export default function SecuritiesPage() {
     const periodConfig = PERIODS.find((x) => x.key === "1d")!;
 
     try {
-      const [details, historyData] = await Promise.all([
+      const [details, historyData, changeData] = await Promise.all([
         securityApi.getByTicker(security.ticker, token),
         securityApi.getHistory(security.ticker, token, {
           from,
           till,
           interval: periodConfig.interval,
         }),
+        securityApi.getPriceChange(security.ticker, from, till, token),
       ]);
       setSelectedSecurity(details);
       setHistory(historyData);
+      setPriceChange(changeData);
     } catch (err) {
       console.error("Ошибка загрузки бумаги:", err);
       setError(`Не удалось загрузить данные ${security.ticker}.`);
@@ -201,13 +208,14 @@ export default function SecuritiesPage() {
   const handlePeriodChange = async (p: Period) => {
     setPeriod(p);
     if (selectedSecurity) {
-      await loadHistory(selectedSecurity, p);
+      await loadChartData(selectedSecurity, p);
     }
   };
 
   const closeDetails = () => {
     setSelectedSecurity(null);
     setHistory([]);
+    setPriceChange(null);
   };
 
   const statistics = useMemo(() => {
@@ -237,7 +245,6 @@ export default function SecuritiesPage() {
     });
   }, [securities, search, filter]);
 
-  // Берем только видимое количество бумаг
   const visibleSecurities = useMemo(() => {
     return filteredSecurities.slice(0, visibleCount);
   }, [filteredSecurities, visibleCount]);
@@ -372,6 +379,7 @@ export default function SecuritiesPage() {
                           onSelect={() => void handleSelectSecurity(security)}
                           history={history}
                           historyLoading={historyLoading}
+                          priceChange={priceChange}
                           period={period}
                           onPeriodChange={handlePeriodChange}
                           onClose={closeDetails}
@@ -382,7 +390,6 @@ export default function SecuritiesPage() {
                 </table>
               </div>
 
-              {/* Кнопка "Показать ещё" */}
               {hasMore && (
                 <div className={styles.showMoreWrapper}>
                   <button
@@ -412,6 +419,7 @@ function SecurityRow({
   onSelect,
   history,
   historyLoading,
+  priceChange,
   period,
   onPeriodChange,
   onClose,
@@ -422,6 +430,7 @@ function SecurityRow({
   onSelect: () => void;
   history: SecurityHistoryItem[];
   historyLoading: boolean;
+  priceChange: SecurityPriceChange | null;
   period: Period;
   onPeriodChange: (p: Period) => void;
   onClose: () => void;
@@ -467,7 +476,6 @@ function SecurityRow({
         </td>
       </tr>
 
-      {/* Если бумага выбрана — рендерим детали прямо под её строкой */}
       {isSelected && (
         <tr>
           <td colSpan={6} className={styles.detailsCell}>
@@ -475,6 +483,7 @@ function SecurityRow({
               security={security}
               history={history}
               historyLoading={historyLoading}
+              priceChange={priceChange}
               period={period}
               onPeriodChange={onPeriodChange}
               onClose={onClose}
@@ -490,6 +499,7 @@ function SecurityDetails({
   security,
   history,
   historyLoading,
+  priceChange,
   period,
   onPeriodChange,
   onClose,
@@ -497,11 +507,11 @@ function SecurityDetails({
   security: Security;
   history: SecurityHistoryItem[];
   historyLoading: boolean;
+  priceChange: SecurityPriceChange | null;
   period: Period;
   onPeriodChange: (p: Period) => void;
   onClose: () => void;
 }) {
-  // Состояние для хранения точки, на которую наведена мышь
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const chartRef = useRef<HTMLDivElement>(null);
 
@@ -510,7 +520,6 @@ function SecurityDetails({
     [history],
   );
 
-  // Сброс наведения при смене периода или бумаги
   useEffect(() => {
     setHoverIndex(null);
   }, [period, security.ticker]);
@@ -554,16 +563,13 @@ function SecurityDetails({
     security.currencyCode,
   );
 
-  // --- Логика обработки наведения мыши ---
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!chartRef.current || points.length === 0) return;
 
     const rect = chartRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left;
-    // Вычисляем процент от левого края
     const percent = Math.max(0, Math.min(1, x / rect.width));
 
-    // Находим ближайший индекс
     const index = Math.round(percent * (points.length - 1));
     setHoverIndex(index);
   };
@@ -572,7 +578,6 @@ function SecurityDetails({
     setHoverIndex(null);
   };
 
-  // Данные для тултипа
   const hoveredPoint = hoverIndex !== null ? points[hoverIndex] : null;
   const hoverX =
     hoverIndex !== null
@@ -581,6 +586,8 @@ function SecurityDetails({
   const hoverY = hoveredPoint
     ? H - ((hoveredPoint.close - yMin) / range) * H
     : 0;
+
+  const periodPositive = (priceChange?.changePercent ?? 0) >= 0;
 
   return (
     <div className={styles.expandedContent}>
@@ -637,13 +644,30 @@ function SecurityDetails({
         </div>
       </div>
 
-      {/* --- График --- */}
       <div className={styles.chartSection}>
         <div className={styles.chartTitleRow}>
           <h2 className={styles.chartTitle}>
             График стоимости {security.typeName.toLowerCase()}{" "}
             {security.name.split(" ")[0]}
           </h2>
+
+          {priceChange && (
+            <div
+              className={`${styles.periodYieldBadge} ${
+                periodPositive ? styles.positiveBadge : styles.negativeBadge
+              }`}
+            >
+              <span>Доходность за период</span>
+              <strong>
+                {priceChange.changePercent > 0 ? "+" : ""}
+                {priceChange.changePercent.toFixed(2)}%
+              </strong>
+              <em>
+                {priceChange.changeRub > 0 ? "+" : ""}
+                {formatPrice(priceChange.changeRub, security.currencyCode)}
+              </em>
+            </div>
+          )}
         </div>
 
         <div className={styles.periodTabs}>
@@ -668,7 +692,6 @@ function SecurityDetails({
           </div>
         ) : (
           <div className={styles.chartWrap}>
-            {/* Y-ось */}
             <div className={styles.yAxis}>
               {[0, 1, 2, 3, 4].map((i) => {
                 const value = yMax - (i / 4) * range;
@@ -693,7 +716,6 @@ function SecurityDetails({
                 role="img"
                 aria-label="График цены"
               >
-                {/* Горизонтальные линии сетки */}
                 {[0, 25, 50, 75, 100].map((y) => (
                   <line
                     key={y}
@@ -705,13 +727,8 @@ function SecurityDetails({
                   />
                 ))}
 
-                {/* Заливка под линией */}
                 <polygon points={area} className={styles.chartArea} />
-
-                {/* Линия цены */}
                 <polyline points={line} className={styles.chartLine} />
-
-                {/* Dashed-линия текущей цены */}
                 <line
                   x1="0"
                   y1={lastY}
@@ -720,7 +737,6 @@ function SecurityDetails({
                   className={styles.currentPriceLine}
                 />
 
-                {/* Crosshair (вертикальная линия и точка при наведении) */}
                 {hoveredPoint && (
                   <>
                     <line
@@ -740,7 +756,6 @@ function SecurityDetails({
                 )}
               </svg>
 
-              {/* Метка текущей цены справа */}
               {!hoveredPoint && (
                 <div
                   className={styles.currentPriceLabel}
@@ -750,7 +765,6 @@ function SecurityDetails({
                 </div>
               )}
 
-              {/* Тултип с данными */}
               {hoveredPoint && (
                 <div
                   className={styles.tooltip}
