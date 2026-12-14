@@ -162,7 +162,7 @@ BEGIN
         INSERT INTO portfolio_of_assets (id_account, id_security, quantity, average_purchase_price)
         VALUES (p_account_id, p_security_id, v_qty, v_avg)
         ON CONFLICT (id_account, id_security)
-        DO UPDATE SET quantity               = EXCLUDED.quantity,
+        DO UPDATE SET quantity = EXCLUDED.quantity,
                       average_purchase_price = EXCLUDED.average_purchase_price;
     ELSE
         DELETE FROM portfolio_of_assets WHERE id_account = p_account_id AND id_security = p_security_id;
@@ -200,34 +200,15 @@ CREATE OR REPLACE FUNCTION fn_update_balances_on_operation()
 RETURNS TRIGGER AS $$
 DECLARE
     v_base_currency INT := 1; -- RUB
-    v_security_type SMALLINT;
-    v_security_ticker VARCHAR(30);
-    v_target_currency_id INT;
 BEGIN
-    -- ========== DELETE ==========
     IF TG_OP = 'DELETE' THEN
         IF OLD.id_security IS NOT NULL THEN
-            -- рубли (типы 1/2)
-            IF OLD.id_operation_type = 1 THEN
+            IF OLD.id_operation_type IN (1,3) THEN
                 UPDATE account_balances SET amount = amount + (OLD.total_amount + OLD.commission) WHERE id_account = OLD.id_account AND id_currency = v_base_currency;
-            ELSIF OLD.id_operation_type = 2 THEN
+            ELSIF OLD.id_operation_type IN (2,4) THEN
                 UPDATE account_balances SET amount = amount - (OLD.total_amount - OLD.commission) WHERE id_account = OLD.id_account AND id_currency = v_base_currency;
             END IF;
-
-            -- валюта (типы 1/2/3/4)
-            SELECT ticker, id_type INTO v_security_ticker, v_security_type FROM securities WHERE id_security = OLD.id_security;
-            IF v_security_type = 4 THEN
-                SELECT id_currency INTO v_target_currency_id FROM currency_directory WHERE code = REPLACE(v_security_ticker, 'RUB', '');
-                IF v_target_currency_id IS NOT NULL THEN
-                    IF OLD.id_operation_type = 1 OR OLD.id_operation_type = 3 THEN
-                        UPDATE account_balances SET amount = amount - OLD.quantity WHERE id_account = OLD.id_account AND id_currency = v_target_currency_id;
-                    ELSIF OLD.id_operation_type = 2 OR OLD.id_operation_type = 4 THEN
-                        UPDATE account_balances SET amount = amount + OLD.quantity WHERE id_account = OLD.id_account AND id_currency = v_target_currency_id;
-                    END IF;
-                END IF;
-            END IF;
         ELSE
-            -- денежные операции без бумаги (рубли/др. валюта через id_currency)
             IF OLD.id_operation_type = 3 THEN
                 UPDATE account_balances SET amount = amount - OLD.total_amount WHERE id_account = OLD.id_account AND id_currency = COALESCE(OLD.id_currency, 1);
             ELSIF OLD.id_operation_type = 4 THEN
@@ -237,35 +218,16 @@ BEGIN
         RETURN OLD;
     END IF;
 
-    -- ========== INSERT / UPDATE ==========
     IF NEW.id_security IS NOT NULL THEN
-        -- 1) рубли за операцию с бумагой/валютой
-        IF NEW.id_operation_type = 1 THEN
+        IF NEW.id_operation_type IN (1,3) THEN
             UPDATE account_balances SET amount = amount - (NEW.total_amount + NEW.commission) WHERE id_account = NEW.id_account AND id_currency = v_base_currency;
-        ELSIF NEW.id_operation_type = 2 THEN
+        ELSIF NEW.id_operation_type IN (2,4) THEN
             INSERT INTO account_balances (id_account, id_currency, amount)
             VALUES (NEW.id_account, v_base_currency, NEW.total_amount - NEW.commission)
             ON CONFLICT (id_account, id_currency)
             DO UPDATE SET amount = account_balances.amount + (NEW.total_amount - NEW.commission);
         END IF;
-
-        -- 2) валюта как актив (типы 1/2/3/4)
-        SELECT ticker, id_type INTO v_security_ticker, v_security_type FROM securities WHERE id_security = NEW.id_security;
-        IF v_security_type = 4 THEN
-            SELECT id_currency INTO v_target_currency_id FROM currency_directory WHERE code = REPLACE(v_security_ticker, 'RUB', '');
-            IF v_target_currency_id IS NOT NULL THEN
-                IF NEW.id_operation_type = 1 OR NEW.id_operation_type = 3 THEN
-                    INSERT INTO account_balances (id_account, id_currency, amount)
-                    VALUES (NEW.id_account, v_target_currency_id, NEW.quantity)
-                    ON CONFLICT (id_account, id_currency)
-                    DO UPDATE SET amount = account_balances.amount + EXCLUDED.amount;
-                ELSIF NEW.id_operation_type = 2 OR NEW.id_operation_type = 4 THEN
-                    UPDATE account_balances SET amount = amount - NEW.quantity WHERE id_account = NEW.id_account AND id_currency = v_target_currency_id;
-                END IF;
-            END IF;
-        END IF;
     ELSE
-        -- денежные операции без бумаги
         IF NEW.id_operation_type = 3 THEN
             INSERT INTO account_balances (id_account, id_currency, amount)
             VALUES (NEW.id_account, COALESCE(NEW.id_currency, 1), NEW.total_amount)
@@ -290,34 +252,23 @@ RETURNS NUMERIC AS $$
 DECLARE
     v_invested_sum NUMERIC;
     v_current_value NUMERIC;
-    v_withdrawn_sum NUMERIC;
-    v_total_pnl NUMERIC;
 BEGIN
-    -- 1. Сумма вложений (только покупки и зачисления)
-    SELECT COALESCE(SUM(total_amount + commission), 0) INTO v_invested_sum
+    SELECT COALESCE(SUM(
+        CASE
+            WHEN id_operation_type IN (1,3) THEN total_amount + commission
+            WHEN id_operation_type IN (2,4) THEN -(total_amount - commission)
+            ELSE 0
+        END
+    ), 0) INTO v_invested_sum
     FROM operation_register
-    WHERE id_account = p_account_id AND id_security IS NOT NULL AND id_operation_type IN (1, 3);
+    WHERE id_account = p_account_id AND id_security IS NOT NULL;
 
-    -- 2. Сумма выводов (продажи и списания)
-    SELECT COALESCE(SUM(total_amount - commission), 0) INTO v_withdrawn_sum
-    FROM operation_register
-    WHERE id_account = p_account_id AND id_security IS NOT NULL AND id_operation_type IN (2, 4);
-
-    -- 3. Текущая стоимость портфеля
     SELECT COALESCE(SUM(current_value), 0) INTO v_current_value
     FROM v_portfolio_pnl
     WHERE id_account = p_account_id;
 
-    -- 4. Если ничего не вкладывали или портфель пуст - доходность 0
-    IF v_invested_sum <= 0 OR v_current_value = 0 THEN
-        RETURN 0;
-    END IF;
-
-    -- 5. Прибыль в рублях = Текущая стоимость + Выведено - Вложено
-    v_total_pnl := v_current_value + v_withdrawn_sum - v_invested_sum;
-
-    -- 6. Процент = Прибыль / Вложенные средства
-    RETURN ROUND((v_total_pnl / v_invested_sum) * 100, 2);
+    IF v_invested_sum <= 0 THEN RETURN 0; END IF;
+    RETURN ROUND(((v_current_value - v_invested_sum) / v_invested_sum) * 100, 2);
 END;
 $$ LANGUAGE plpgsql;
 
@@ -369,26 +320,20 @@ SELECT
     COALESCE(ps.total_assets, 0) AS total_assets,
     COALESCE(ps.total_value, 0) AS total_value,
     COALESCE(ps.total_pnl, 0) AS total_pnl,
-
-    -- ПРОЦЕНТ: если портфель пуст, доходность 0
     CASE
         WHEN COALESCE(ps.total_value, 0) = 0 THEN 0
         ELSE fn_get_portfolio_yield(a.id_account)
     END AS yield_percent,
-
-    -- ПРИБЫЛЬ В РУБЛЯХ: (Активы) + (Выведено) - (Вложено)
-    COALESCE(ps.total_value, 0) + COALESCE(
-        (SELECT SUM(CASE WHEN id_operation_type IN (2,4) THEN total_amount ELSE 0 END)
-         FROM operation_register WHERE id_account = a.id_account AND id_security IS NOT NULL), 0
-    ) - COALESCE(
-        (SELECT SUM(CASE WHEN id_operation_type IN (1,3) THEN total_amount + commission ELSE 0 END)
-         FROM operation_register WHERE id_account = a.id_account AND id_security IS NOT NULL), 0
+    COALESCE(ps.total_value, 0) - COALESCE(
+        (SELECT SUM(
+            CASE
+                WHEN id_operation_type IN (1,3) THEN total_amount + commission
+                WHEN id_operation_type IN (2,4) THEN -(total_amount - commission)
+                ELSE 0
+            END
+        ) FROM operation_register WHERE id_account = a.id_account AND id_security IS NOT NULL), 0
     ) AS yield_rub,
-
-    -- СВОБОДНЫЕ РУБЛИ (Кэш)
     COALESCE((SELECT amount FROM account_balances WHERE id_account = a.id_account AND id_currency = 1), 0) AS cash_balance_rub,
-
-    -- ОБЩАЯ СТОИМОСТЬ (Активы + Свободные рубли)
     COALESCE(ps.total_value, 0) + COALESCE((SELECT amount FROM account_balances WHERE id_account = a.id_account AND id_currency = 1), 0) AS total_portfolio_value
 FROM account a
 LEFT JOIN v_portfolio_summary ps ON a.id_account = ps.id_account;

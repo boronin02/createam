@@ -26,7 +26,7 @@ public class OperationController {
 
         try {
             operationRepository.createOperation(request);
-            return ResponseEntity.status(HttpStatus.CREATED).body("Операция успешно добавлена, портфель обновлен триггером!");
+            return ResponseEntity.status(HttpStatus.CREATED).body("Операция успешно добавлена!");
         } catch (Exception e) {
             return ResponseEntity.badRequest().body("Ошибка при создании операции");
         }
