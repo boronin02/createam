@@ -30,7 +30,7 @@ public class YieldCalculationService {
             FROM operation_register op
             JOIN operation_types ot ON op.id_operation_type = ot.id_operation_type
             JOIN securities s ON s.id_security = op.id_security
-            WHERE op.id_account = ? AND op.operation_date <= ?
+            WHERE op.id_account = ? AND op.operation_date <= ? AND op.id_security IS NOT NULL
             GROUP BY op.id_security, s.ticker
         """;
 
@@ -48,6 +48,9 @@ public class YieldCalculationService {
             if (qtyAtT0.compareTo(BigDecimal.ZERO) > 0) {
                 // Берем цену на T0 из PriceHistoryService
                 BigDecimal priceAtT0 = priceHistoryService.getClosePrice(secId, ticker, t0);
+                if (priceAtT0.compareTo(BigDecimal.ZERO) == 0) {
+                    System.out.println("WARN: нет цены на " + t0 + " для " + ticker);
+                }
                 s0 = s0.add(qtyAtT0.multiply(priceAtT0));
             }
         }
@@ -70,61 +73,64 @@ public class YieldCalculationService {
         // Денежные потоки (CF) и Дивиденды (D)
         String cashFlowSql = """
             SELECT op.operation_date, op.total_amount, op.commission, ot.name as op_type
-            FROM operation_register op
-            JOIN operation_types ot ON op.id_operation_type = ot.id_operation_type
-            WHERE op.id_account = ?
-              AND op.operation_date > ?
-              AND op.operation_date <= ?
-              AND op.id_security IS NOT NULL   -- <<< рубли (id_security NULL) не считаем CF
-            """;
-        List<Map<String, Object>> ops = jdbcTemplate.queryForList(cashFlowSql, accountId, t0, t1);
+        FROM operation_register op
+        JOIN operation_types ot ON op.id_operation_type = ot.id_operation_type
+        WHERE op.id_account = ?
+                AND op.operation_date >= ?
+                AND op.operation_date < ?
+                AND op.id_security IS NOT NULL
+        """;
+        java.sql.Timestamp t0Start = java.sql.Timestamp.valueOf(t0.atStartOfDay());
+        java.sql.Timestamp t1NextDay = java.sql.Timestamp.valueOf(t1.plusDays(1).atStartOfDay());
 
-        BigDecimal deltaCf = BigDecimal.ZERO;
-        BigDecimal weightedCf = BigDecimal.ZERO;
+        List<Map<String, Object>> ops = jdbcTemplate.queryForList(cashFlowSql, accountId, t0Start, t1NextDay);
 
-        for (Map<String, Object> op : ops) {
-            java.sql.Timestamp opTs = (java.sql.Timestamp) op.get("operation_date");
-            LocalDate opDate = opTs.toLocalDateTime().toLocalDate();
+    BigDecimal deltaCf = BigDecimal.ZERO;
+    BigDecimal weightedCf = BigDecimal.ZERO;
 
-            BigDecimal amount = new BigDecimal(op.get("total_amount").toString());
-            BigDecimal commission = new BigDecimal(op.get("commission").toString());
-            String type = (String) op.get("op_type");
+    for (Map<String, Object> op : ops) {
+        java.sql.Timestamp opTs = (java.sql.Timestamp) op.get("operation_date");
+        LocalDate opDate = opTs.toLocalDateTime().toLocalDate();
 
-            BigDecimal cf = BigDecimal.ZERO;
-            if (type.equals("Покупка") || type.equals("Зачисление")) {
-                cf = amount.add(commission); // Поток в портфель (+)
-            } else if (type.equals("Продажа") || type.equals("Списание")) {
-                cf = amount.subtract(commission).negate(); // Поток из портфеля (-)
-            }
+        BigDecimal amount = new BigDecimal(op.get("total_amount").toString());
+        BigDecimal commission = new BigDecimal(op.get("commission").toString());
+        String type = (String) op.get("op_type");
 
-            deltaCf = deltaCf.add(cf);
-
-            // Считаем вес Wi: (Дней от сделки до T1) / Всего дней
-            long daysFromOpToT1 = ChronoUnit.DAYS.between(opDate, t1); //от сделки до конца периода
-            BigDecimal weight = new BigDecimal(daysFromOpToT1).divide(new BigDecimal(totalDays), 4, RoundingMode.HALF_UP);
-
-            weightedCf = weightedCf.add(cf.multiply(weight));
+        BigDecimal cf = BigDecimal.ZERO;
+        if (type.equals("Покупка") || type.equals("Зачисление")) {
+            cf = amount.add(commission); // Поток в портфель (+)
+        } else if (type.equals("Продажа") || type.equals("Списание")) {
+            cf = amount.subtract(commission).negate(); // Поток из портфеля (-)
         }
 
-        String dividendsSql = "SELECT COALESCE(SUM(amount), 0) FROM income_payments WHERE id_account = ? AND payment_date > ? AND payment_date <= ?";
-        BigDecimal dividends = jdbcTemplate.queryForObject(dividendsSql, BigDecimal.class, accountId, t0, t1);
+        deltaCf = deltaCf.add(cf);
 
-        // Формула Дитца
-        // Доходность в рублях = S1 - S0 + D - CF
-        BigDecimal yieldRub = s1.subtract(s0).add(dividends).subtract(deltaCf);
+        // Считаем вес Wi: (Дней от сделки до T1) / Всего дней
+        long daysFromOpToT1 = ChronoUnit.DAYS.between(opDate, t1); //от сделки до конца периода
+        BigDecimal weight = new BigDecimal(daysFromOpToT1).divide(new BigDecimal(totalDays), 4, RoundingMode.HALF_UP);
 
-        // Знаменатель: S0 + Сумма(CFi * Wi)
-        BigDecimal denominator = s0.add(weightedCf);
-
-        BigDecimal yieldPercent = BigDecimal.ZERO;
-        if (denominator.compareTo(BigDecimal.ZERO) != 0) {
-            yieldPercent = yieldRub.divide(denominator, 4, RoundingMode.HALF_UP).multiply(new BigDecimal(100)).setScale(2, RoundingMode.HALF_UP);
-        }
-
-        return new YieldPeriodResponse(accountId, t0, t1, s0, s1, deltaCf, dividends, yieldRub, yieldPercent);
+        weightedCf = weightedCf.add(cf.multiply(weight));
     }
 
-    private BigDecimal getCurrentPrice(Long idSecurity) {
-        return jdbcTemplate.queryForObject("SELECT current_price FROM securities WHERE id_security = ?", BigDecimal.class, idSecurity);
+    String dividendsSql = "SELECT COALESCE(SUM(amount), 0) FROM income_payments WHERE id_account = ? AND payment_date > ? AND payment_date <= ?";
+    BigDecimal dividends = jdbcTemplate.queryForObject(dividendsSql, BigDecimal.class, accountId, t0, t1);
+
+    // Формула Дитца
+    // Доходность в рублях = S1 - S0 + D - CF
+    BigDecimal yieldRub = s1.subtract(s0).add(dividends).subtract(deltaCf);
+
+    // Знаменатель: S0 + Сумма(CFi * Wi)
+    BigDecimal denominator = s0.add(weightedCf);
+
+    BigDecimal yieldPercent = BigDecimal.ZERO;
+    if (denominator.compareTo(BigDecimal.ZERO) != 0) {
+        yieldPercent = yieldRub.divide(denominator, 4, RoundingMode.HALF_UP).multiply(new BigDecimal(100)).setScale(2, RoundingMode.HALF_UP);
     }
+
+    return new YieldPeriodResponse(accountId, t0, t1, s0, s1, deltaCf, dividends, yieldRub, yieldPercent);
+}
+
+private BigDecimal getCurrentPrice(Long idSecurity) {
+    return jdbcTemplate.queryForObject("SELECT current_price FROM securities WHERE id_security = ?", BigDecimal.class, idSecurity);
+}
 }

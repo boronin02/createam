@@ -17,7 +17,7 @@ import java.util.List;
 public class PriceHistoryService {
 
     private final JdbcTemplate jdbcTemplate;
-    private final RestClient restClient = RestClient.create();
+    private final RestClient moexRestClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public BigDecimal getClosePrice(Long idSecurity, String ticker, LocalDate date) {
@@ -27,14 +27,21 @@ public class PriceHistoryService {
                 BigDecimal.class, idSecurity, date);
         if (!cached.isEmpty()) return cached.get(0);
 
-        // 2. Идём в MOEX
+        // 2. MOEX
         try {
             String moexTicker = mapToMoexTicker(ticker);
+            Integer typeId = jdbcTemplate.queryForObject(
+                    "SELECT id_type FROM securities WHERE id_security = ?", Integer.class, idSecurity);
+
+            String engine = "stock", market = "shares", board = "TQBR";
+            if (typeId != null && typeId == 2) { market = "bonds"; board = "TQCB"; }
+            else if (typeId != null && typeId == 4) { engine = "currency"; market = "selt"; board = "CETS"; }
+
             String url = String.format(
-                    "https://iss.moex.com/iss/securities/%s/candles.json?from=%s&till=%s&interval=24&iss.meta=off",
-                    moexTicker, date.toString(), date.toString()
-            );
-            String json = restClient.get().uri(URI.create(url)).retrieve().body(String.class);
+                    "https://iss.moex.com/iss/engines/%s/markets/%s/boards/%s/securities/%s/candles.json?from=%s&till=%s&interval=24&iss.meta=off",
+                    engine, market, board, moexTicker, date, date);
+
+            String json = moexRestClient.get().uri(URI.create(url)).retrieve().body(String.class);
             JsonNode root = mapper.readTree(json);
             JsonNode candles = root.path("candles");
             JsonNode columns = candles.path("columns");
@@ -61,21 +68,21 @@ public class PriceHistoryService {
 
     private String mapToMoexTicker(String ticker) {
         return switch (ticker.toUpperCase()) {
-            case "USDRUB"    -> "USD000UTSTOM";
-            case "EURRUB"    -> "EUR_RUB__TOM";
-            case "CNYRUB"    -> "CNYRUB_TOM";
-            case "GBPRUB"    -> "GBPRUB_TOM";
-            case "CHFRUB"    -> "CHFRUB_TOM";
-            case "JPYRUB"    -> "JPYRUB_TOM";
-            case "HKDRUB"    -> "HKDRUB_TOM";
-            case "TRYRUB"    -> "TRYRUB_TOM";
-            case "KZTRUB"    -> "KZTRUB_TOM";
-            case "UZSRUB"    -> "UZSRUB_TOM";
-            case "BYNRUB"    -> "BYNRUB_TOM";
-            case "AMDRUB"    -> "AMDRUB_TOM";
-            case "KGSRUB"    -> "KGSRUB_TOM";
-            case "TJSRUB"    -> "TJSRUB_TOM";
-            default          -> ticker; // SBER, GAZP, облигации и т.д.
+            case "USDRUB" -> "USD000UTSTOM";
+            case "EURRUB" -> "EUR_RUB__TOM";
+            case "CNYRUB" -> "CNYRUB_TOM";
+            case "GBPRUB" -> "GBPRUB_TOM";
+            case "CHFRUB" -> "CHFRUB_TOM";
+            case "JPYRUB" -> "JPYRUB_TOM";
+            case "HKDRUB" -> "HKDRUB_TOM";
+            case "TRYRUB" -> "TRYRUB_TOM";
+            case "KZTRUB" -> "KZTRUB_TOM";
+            case "UZSRUB" -> "UZSRUB_TOM";
+            case "BYNRUB" -> "BYNRUB_TOM";
+            case "AMDRUB" -> "AMDRUB_TOM";
+            case "KGSRUB" -> "KGSRUB_TOM";
+            case "TJSRUB" -> "TJSRUB_TOM";
+            default -> ticker;
         };
     }
 }
