@@ -72,8 +72,11 @@ public class YieldCalculationService {
             SELECT op.operation_date, op.total_amount, op.commission, ot.name as op_type
             FROM operation_register op
             JOIN operation_types ot ON op.id_operation_type = ot.id_operation_type
-            WHERE op.id_account = ? AND op.operation_date > ? AND op.operation_date <= ?
-        """;
+            WHERE op.id_account = ?
+              AND op.operation_date > ?
+              AND op.operation_date <= ?
+              AND op.id_security IS NOT NULL   -- <<< рубли (id_security NULL) не считаем CF
+            """;
         List<Map<String, Object>> ops = jdbcTemplate.queryForList(cashFlowSql, accountId, t0, t1);
 
         BigDecimal deltaCf = BigDecimal.ZERO;

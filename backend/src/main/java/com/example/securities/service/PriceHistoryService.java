@@ -15,54 +15,67 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class PriceHistoryService {
+
     private final JdbcTemplate jdbcTemplate;
     private final RestClient restClient = RestClient.create();
+    private final ObjectMapper mapper = new ObjectMapper();
 
     public BigDecimal getClosePrice(Long idSecurity, String ticker, LocalDate date) {
-        String sql = "SELECT close_price FROM price_history WHERE id_security = ? AND trade_date = ?";
-        List<BigDecimal> prices = jdbcTemplate.queryForList(sql, BigDecimal.class, idSecurity, date);
+        // 1. Кэш
+        List<BigDecimal> cached = jdbcTemplate.queryForList(
+                "SELECT close_price FROM price_history WHERE id_security = ? AND trade_date = ?",
+                BigDecimal.class, idSecurity, date);
+        if (!cached.isEmpty()) return cached.get(0);
 
-        if (!prices.isEmpty()) {
-            return prices.get(0);
-        }
-
-        // Если нет в БД — идем в MOEX
+        // 2. Идём в MOEX
         try {
+            String moexTicker = mapToMoexTicker(ticker);
             String url = String.format(
-                    "https://iss.moex.com/iss/history/engines/stock/markets/shares/securities/%s.json?from=%s&till=%s",
-                    ticker, date.toString(), date.toString()
+                    "https://iss.moex.com/iss/securities/%s/candles.json?from=%s&till=%s&interval=24&iss.meta=off",
+                    moexTicker, date.toString(), date.toString()
             );
-            String jsonResponse = restClient.get().uri(URI.create(url)).retrieve().body(String.class);
-            ObjectMapper mapper = new ObjectMapper();
-            JsonNode root = mapper.readTree(jsonResponse);
+            String json = restClient.get().uri(URI.create(url)).retrieve().body(String.class);
+            JsonNode root = mapper.readTree(json);
+            JsonNode candles = root.path("candles");
+            JsonNode columns = candles.path("columns");
 
-            JsonNode historyNode = root.path("history");
-            JsonNode columns = historyNode.path("columns");
-            int closeIdx = getColumnIndex(columns, "CLOSE");
-
-            if (closeIdx != -1 && historyNode.path("data").size() > 0) {
-                JsonNode row = historyNode.path("data").get(0);
+            int closeIdx = -1;
+            for (int i = 0; i < columns.size(); i++) {
+                if ("close".equals(columns.get(i).asText())) { closeIdx = i; break; }
+            }
+            if (closeIdx != -1 && candles.path("data").size() > 0) {
+                JsonNode row = candles.path("data").get(candles.path("data").size() - 1);
                 if (!row.get(closeIdx).isNull()) {
                     BigDecimal price = new BigDecimal(row.get(closeIdx).asText());
-
-                    // Сохраняем в кэш (ON CONFLICT DO NOTHING, чтобы не было ошибок при параллельных запросах)
-                    String insertSql = "INSERT INTO price_history (id_security, trade_date, close_price) VALUES (?, ?, ?) ON CONFLICT (id_security, trade_date) DO NOTHING";
-                    jdbcTemplate.update(insertSql, idSecurity, date, price);
-
+                    jdbcTemplate.update(
+                            "INSERT INTO price_history (id_security, trade_date, close_price) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                            idSecurity, date, price);
                     return price;
                 }
             }
         } catch (Exception e) {
             System.out.println("Ошибка получения исторической цены для " + ticker + " на " + date + ": " + e.getMessage());
         }
-
-        return BigDecimal.ZERO; // Если данных нет (выходной или ошибка)
+        return BigDecimal.ZERO;
     }
 
-    private int getColumnIndex(JsonNode columnsNode, String columnName) {
-        for (int i = 0; i < columnsNode.size(); i++) {
-            if (columnName.equals(columnsNode.get(i).asText())) return i;
-        }
-        return -1;
+    private String mapToMoexTicker(String ticker) {
+        return switch (ticker.toUpperCase()) {
+            case "USDRUB"    -> "USD000UTSTOM";
+            case "EURRUB"    -> "EUR_RUB__TOM";
+            case "CNYRUB"    -> "CNYRUB_TOM";
+            case "GBPRUB"    -> "GBPRUB_TOM";
+            case "CHFRUB"    -> "CHFRUB_TOM";
+            case "JPYRUB"    -> "JPYRUB_TOM";
+            case "HKDRUB"    -> "HKDRUB_TOM";
+            case "TRYRUB"    -> "TRYRUB_TOM";
+            case "KZTRUB"    -> "KZTRUB_TOM";
+            case "UZSRUB"    -> "UZSRUB_TOM";
+            case "BYNRUB"    -> "BYNRUB_TOM";
+            case "AMDRUB"    -> "AMDRUB_TOM";
+            case "KGSRUB"    -> "KGSRUB_TOM";
+            case "TJSRUB"    -> "TJSRUB_TOM";
+            default          -> ticker; // SBER, GAZP, облигации и т.д.
+        };
     }
 }
