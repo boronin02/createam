@@ -80,12 +80,23 @@ public class OperationRepository {
 
     public List<Map<String, Object>> getCurrencyOperations(Long accountId) {
         String sql = """
-                SELECT op.id_operation, op.operation_date, ot.name AS operation_type,
-                       s.ticker, s.name AS security_name, op.quantity, op.price, op.total_amount, op.commission
+                SELECT op.id_operation,
+                       op.operation_date,
+                       a.account_number,
+                       a.name AS account_name,
+                       ot.name AS operation_type,
+                       s.ticker,
+                       s.name AS security_name,
+                       op.quantity,
+                       op.price,
+                       op.total_amount,
+                       op.commission
                 FROM operation_register op
                 JOIN operation_types ot ON op.id_operation_type = ot.id_operation_type
+                JOIN account a ON a.id_account = op.id_account
                 LEFT JOIN securities s ON s.id_security = op.id_security
-                WHERE op.id_account = ? AND (s.id_type = 4 OR op.id_security IS NULL)
+                WHERE op.id_account = ?
+                  AND (s.id_type = 4 OR op.id_security IS NULL)
                 ORDER BY op.operation_date DESC
                 """;
         return jdbcTemplate.queryForList(sql, accountId);
