@@ -19,4 +19,6 @@ public class PortfolioItemDto {
     private BigDecimal currentPrice;
     private BigDecimal currentValue;
     private BigDecimal unrealizedPnl;
+    private BigDecimal yieldPercent;
+    private String typeName;
 }

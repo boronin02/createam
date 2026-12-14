@@ -18,7 +18,8 @@ public class PortfolioRepository {
     public List<PortfolioItemDto> getPortfolioByAccount(Long accountId) {
         String sql = """
                 SELECT id_account, account_number, id_security, ticker, security_name,
-                       quantity, average_purchase_price, current_price, current_value, unrealized_pnl
+                       quantity, average_purchase_price, current_price, current_value,
+                       unrealized_pnl, yield_percent, type_name
                 FROM v_portfolio_pnl
                 WHERE id_account = ?
                 """;
@@ -33,7 +34,9 @@ public class PortfolioRepository {
                 rs.getBigDecimal("average_purchase_price"),
                 rs.getBigDecimal("current_price"),
                 rs.getBigDecimal("current_value"),
-                rs.getBigDecimal("unrealized_pnl")
+                rs.getBigDecimal("unrealized_pnl"),
+                rs.getBigDecimal("yield_percent"),
+                rs.getString("type_name")
         ), accountId);
     }
 
