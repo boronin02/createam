@@ -8,4 +8,5 @@ import java.math.BigDecimal;
 public class BalanceOperationRequest {
     private Integer idCurrency;
     private BigDecimal amount;
+    private BigDecimal price;
 }

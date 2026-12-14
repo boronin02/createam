@@ -202,26 +202,14 @@ DECLARE
     v_base_currency INT := 1; -- RUB
     v_security_type SMALLINT;
     v_security_ticker VARCHAR(30);
-    v_target_currency_code VARCHAR(3);
     v_target_currency_id INT;
-    v_currency_security_id BIGINT;
 BEGIN
-    -- ЛОГИКА ДЛЯ ОТКАТА (DELETE)
     IF TG_OP = 'DELETE' THEN
         IF OLD.id_security IS NOT NULL THEN
             IF OLD.id_operation_type = 1 THEN
                 UPDATE account_balances SET amount = amount + (OLD.total_amount + OLD.commission) WHERE id_account = OLD.id_account AND id_currency = v_base_currency;
             ELSIF OLD.id_operation_type = 2 THEN
                 UPDATE account_balances SET amount = amount - (OLD.total_amount - OLD.commission) WHERE id_account = OLD.id_account AND id_currency = v_base_currency;
-            END IF;
-
-            SELECT ticker, id_type INTO v_security_ticker, v_security_type FROM securities WHERE id_security = OLD.id_security;
-            IF v_security_type = 4 THEN
-                v_target_currency_code := REPLACE(v_security_ticker, 'RUB', '');
-                SELECT id_currency INTO v_target_currency_id FROM currency_directory WHERE code = v_target_currency_code;
-                IF OLD.id_operation_type = 1 AND v_target_currency_id IS NOT NULL THEN
-                    UPDATE account_balances SET amount = amount - OLD.quantity WHERE id_account = OLD.id_account AND id_currency = v_target_currency_id;
-                END IF;
             END IF;
         ELSE
             IF OLD.id_operation_type = 3 THEN
@@ -233,9 +221,8 @@ BEGIN
         RETURN OLD;
     END IF;
 
-    -- ЛОГИКА ДЛЯ INSERT / UPDATE
     IF NEW.id_security IS NOT NULL THEN
-        -- 1. ОПЕРАЦИИ С БУМАГАМИ (Списываем/начисляем рубли)
+        -- Операции с бумагами или валютными парами
         IF NEW.id_operation_type = 1 THEN
             UPDATE account_balances SET amount = amount - (NEW.total_amount + NEW.commission) WHERE id_account = NEW.id_account AND id_currency = v_base_currency;
         ELSIF NEW.id_operation_type = 2 THEN
@@ -243,54 +230,35 @@ BEGIN
             VALUES (NEW.id_account, v_base_currency, NEW.total_amount - NEW.commission)
             ON CONFLICT (id_account, id_currency)
             DO UPDATE SET amount = account_balances.amount + (NEW.total_amount - NEW.commission);
-        END IF;
-
-        -- 2. ЕСЛИ КУПИЛИ/ПРОДАЛИ ВАЛЮТУ
-        SELECT ticker, id_type INTO v_security_ticker, v_security_type FROM securities WHERE id_security = NEW.id_security;
-
-        IF v_security_type = 4 THEN
-            v_target_currency_code := REPLACE(v_security_ticker, 'RUB', '');
-            SELECT id_currency INTO v_target_currency_id FROM currency_directory WHERE code = v_target_currency_code;
-
-            IF v_target_currency_id IS NOT NULL THEN
-                IF NEW.id_operation_type = 1 THEN
+        ELSIF NEW.id_operation_type = 3 THEN
+            -- Зачисление валюты (как актива)
+            SELECT ticker, id_type INTO v_security_ticker, v_security_type FROM securities WHERE id_security = NEW.id_security;
+            IF v_security_type = 4 THEN
+                SELECT id_currency INTO v_target_currency_id FROM currency_directory WHERE code = REPLACE(v_security_ticker, 'RUB', '');
+                IF v_target_currency_id IS NOT NULL THEN
                     INSERT INTO account_balances (id_account, id_currency, amount)
                     VALUES (NEW.id_account, v_target_currency_id, NEW.quantity)
                     ON CONFLICT (id_account, id_currency)
                     DO UPDATE SET amount = account_balances.amount + EXCLUDED.amount;
-                ELSIF NEW.id_operation_type = 2 THEN
+                END IF;
+            END IF;
+        ELSIF NEW.id_operation_type = 4 THEN
+            -- Списание валюты (как актива)
+            SELECT ticker, id_type INTO v_security_ticker, v_security_type FROM securities WHERE id_security = NEW.id_security;
+            IF v_security_type = 4 THEN
+                SELECT id_currency INTO v_target_currency_id FROM currency_directory WHERE code = REPLACE(v_security_ticker, 'RUB', '');
+                IF v_target_currency_id IS NOT NULL THEN
                     UPDATE account_balances SET amount = amount - NEW.quantity WHERE id_account = NEW.id_account AND id_currency = v_target_currency_id;
                 END IF;
             END IF;
         END IF;
-
     ELSE
-        -- 3. ДЕНЕЖНЫЕ ОПЕРАЦИИ (Пополнение/Вывод)
+        -- Денежные операции без бумаги (только рубли, так как валюту теперь вставляем с id_security)
         IF NEW.id_operation_type = 3 THEN
-            v_target_currency_id := COALESCE(NEW.id_currency, 1);
-
-            -- Если пополняем НЕ рубли (иностранной валютой), то нужно создать/обновить её как актив в портфеле
-            IF v_target_currency_id != 1 THEN
-                -- Находим код валюты (USD, EUR) и соответствующий тикер (USDRUB)
-                SELECT code INTO v_target_currency_code FROM currency_directory WHERE id_currency = v_target_currency_id;
-                SELECT id_security INTO v_currency_security_id FROM securities WHERE ticker = v_target_currency_code || 'RUB';
-
-                IF v_currency_security_id IS NOT NULL THEN
-                    -- Создаем/обновляем запись в портфеле (это сделает триггер fn_recalculate_portfolio_item,
-                    -- но проще обновить напрямую, так как это пополнение, а не торговля)
-                    INSERT INTO portfolio_of_assets (id_account, id_security, quantity, average_purchase_price)
-                    VALUES (NEW.id_account, v_currency_security_id, NEW.total_amount, 1.0)
-                    ON CONFLICT (id_account, id_security)
-                    DO UPDATE SET quantity = portfolio_of_assets.quantity + EXCLUDED.quantity;
-                END IF;
-            END IF;
-
-            -- Начисляем валюту на баланс
             INSERT INTO account_balances (id_account, id_currency, amount)
-            VALUES (NEW.id_account, v_target_currency_id, NEW.total_amount)
+            VALUES (NEW.id_account, COALESCE(NEW.id_currency, 1), NEW.total_amount)
             ON CONFLICT (id_account, id_currency)
             DO UPDATE SET amount = account_balances.amount + EXCLUDED.amount;
-
         ELSIF NEW.id_operation_type = 4 THEN
             UPDATE account_balances SET amount = amount - NEW.total_amount WHERE id_account = NEW.id_account AND id_currency = COALESCE(NEW.id_currency, 1);
         END IF;
