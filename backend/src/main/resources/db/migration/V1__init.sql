@@ -345,8 +345,7 @@ SELECT
          ELSE 0 END AS yield_percent
 FROM portfolio_of_assets pa
 JOIN account a ON a.id_account = pa.id_account
-JOIN securities s ON s.id_security = pa.id_security
-WHERE s.id_type != 4;
+JOIN securities s ON s.id_security = pa.id_security;
 
 CREATE VIEW v_portfolio_summary AS
 SELECT
