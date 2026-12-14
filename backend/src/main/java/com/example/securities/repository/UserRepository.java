@@ -57,11 +57,12 @@ public class UserRepository {
     public void updateUser(String username, ProfileUpdateRequest request) {
         String sql = """
                 UPDATE participants
-                SET first_name = ?, last_name = ?, email = ?, phone = ?, inn = ?
+                SET first_name = ?, middle_name = ?, last_name = ?, email = ?, phone = ?, inn = ?
                 WHERE username = ?
                 """;
         jdbcTemplate.update(sql,
                 request.getFirstName(),
+                request.getMiddleName(),
                 request.getLastName(),
                 request.getEmail(),
                 request.getPhone(),
