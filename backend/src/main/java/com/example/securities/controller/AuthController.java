@@ -1,8 +1,6 @@
 package com.example.securities.controller;
 
-import com.example.securities.dto.AuthResponse;
-import com.example.securities.dto.LoginRequest;
-import com.example.securities.dto.RegisterRequest;
+import com.example.securities.dto.*;
 import com.example.securities.repository.UserRepository;
 import com.example.securities.service.AuthService;
 import jakarta.persistence.PostUpdate;
@@ -33,27 +31,23 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    public ResponseEntity<?> getCurrentUser(java.security.Principal principal) {
+    public ResponseEntity<?> getCurrentUser(Principal principal) {
         if (principal == null) {
             return ResponseEntity.status(401).body("Не авторизован");
         }
-        // principal.getName() вернет username из токена
-        Map<String, Object> user = userRepository.findByUsername(principal.getName());
-
-        if (user != null) {
-            user.remove("password_hash");
+        UserProfileDto profile = userRepository.getProfile(principal.getName());
+        if (profile == null) {
+            return ResponseEntity.status(404).body("Пользователь не найден");
         }
-        return ResponseEntity.ok(user);
+        return ResponseEntity.ok(profile);
     }
 
     @PutMapping("/me")
-    public ResponseEntity<String> updateProfile(@RequestBody Map<String, String> request, Principal principal) {
-        userRepository.updateUser(
-                principal.getName(),
-                request.get("firstName"), request.get("lastName"),
-                request.get("email"), request.get("phone"), request.get("inn")
-        );
-
-        return ResponseEntity.ok("Профиль обновлён");
+    public ResponseEntity<?> updateProfile(@RequestBody ProfileUpdateRequest request, Principal principal) {
+        if (principal == null) {
+            return ResponseEntity.status(401).body("Не авторизован");
+        }
+        userRepository.updateUser(principal.getName(), request);
+        return ResponseEntity.ok(userRepository.getProfile(principal.getName()));
     }
 }
