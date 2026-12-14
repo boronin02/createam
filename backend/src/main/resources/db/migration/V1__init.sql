@@ -364,7 +364,11 @@ SELECT
     COALESCE(ps.total_value, 0) - COALESCE(
         (SELECT SUM(CASE WHEN id_operation_type = 1 THEN total_amount + commission WHEN id_operation_type = 2 THEN -(total_amount - commission) ELSE 0 END)
          FROM operation_register WHERE id_account = a.id_account AND id_security IS NOT NULL), 0) AS yield_rub,
-    fn_get_account_balance_rub(a.id_account) AS cash_balance_rub,
+
+    -- ТЕПЕРЬ ЭТО ТОЛЬКО СВОБОДНЫЕ РУБЛИ:
+    COALESCE((SELECT amount FROM account_balances WHERE id_account = a.id_account AND id_currency = 1), 0) AS cash_balance_rub,
+
+    -- ОБЩАЯ СТОИМОСТЬ СЧЕТА (Активы + Все валюты в рублях):
     COALESCE(ps.total_value, 0) + fn_get_account_balance_rub(a.id_account) AS total_portfolio_value
 FROM account a
 LEFT JOIN v_portfolio_summary ps ON a.id_account = ps.id_account;
