@@ -122,10 +122,19 @@ public class YieldCalculationService {
     // Знаменатель: S0 + Сумма(CFi * Wi)
     BigDecimal denominator = s0.add(weightedCf);
 
-    BigDecimal yieldPercent = BigDecimal.ZERO;
-    if (denominator.compareTo(BigDecimal.ZERO) != 0) {
-        yieldPercent = yieldRub.divide(denominator, 4, RoundingMode.HALF_UP).multiply(new BigDecimal(100)).setScale(2, RoundingMode.HALF_UP);
-    }
+        BigDecimal yieldPercent = BigDecimal.ZERO;
+        if (denominator.compareTo(BigDecimal.ZERO) != 0) {
+            yieldPercent = yieldRub
+                    .divide(denominator, 4, RoundingMode.HALF_UP)
+                    .multiply(BigDecimal.valueOf(100))
+                    .setScale(2, RoundingMode.HALF_UP);
+        } else if (deltaCf.compareTo(BigDecimal.ZERO) != 0) {
+            // Все деньги пришли в последний день — Дитц не работает, считаем простую доходность от вложенного
+            yieldPercent = yieldRub
+                    .divide(deltaCf, 4, RoundingMode.HALF_UP)
+                    .multiply(BigDecimal.valueOf(100))
+                    .setScale(2, RoundingMode.HALF_UP);
+        }
 
     return new YieldPeriodResponse(accountId, t0, t1, s0, s1, deltaCf, dividends, yieldRub, yieldPercent);
 }

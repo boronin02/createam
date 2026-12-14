@@ -91,46 +91,43 @@ public class MoexService {
                 String ticker = row.get(secSecIdIdx).asText().trim();
                 String shortName = row.get(secShortNameIdx).asText();
 
+                // ЛОКАЛЬНАЯ переменная на каждую бумагу — параметр не трогаем
+                int finalTypeId = defaultTypeId;
+
                 // ОБРАБОТКА ВАЛЮТ
                 if ("currency".equals(engine)) {
-                    // Пропускаем металлы
                     if (ticker.startsWith("GLD") || ticker.startsWith("SLV") || ticker.startsWith("PLT") || ticker.startsWith("PLD")) {
                         continue;
                     }
-
                     if (!ticker.endsWith("_TOM") && !ticker.equals("USD000UTSTOM")) continue;
 
-                    // Вытаскиваем базовую валюту
-                    String baseCurrency = ticker.equals("USD000UTSTOM") ? "USD" : ticker.substring(0, Math.max(0, ticker.indexOf("RUB"))).replace("_", "");
+                    String baseCurrency = ticker.equals("USD000UTSTOM") ? "USD"
+                            : ticker.substring(0, Math.max(0, ticker.indexOf("RUB"))).replace("_", "");
 
-                    // БЕРЕМ СПИСОК ИЗ БАЗЫ (вызываем один раз до цикла, чтобы не тормозить)
-                    if (!allowedCurrenciesFromDb.contains(baseCurrency)) {
-                        continue; // Если валюты нет в нашем справочнике, пропускаем
-                    }
+                    if (!allowedCurrenciesFromDb.contains(baseCurrency)) continue;
 
                     ticker = baseCurrency + "RUB";
                     shortName = "Валюта " + baseCurrency + "/RUB";
-                    defaultTypeId = 4;
+                    finalTypeId = 4;
                 }
 
                 BigDecimal lastPrice = lastPrices.get(row.get(secSecIdIdx).asText());
                 BigDecimal prevPrice = (secPrevPriceIdx != -1) ? parseBigDecimal(row.get(secPrevPriceIdx)) : null;
 
-                // Определяем статус: если LAST есть - рынок открыт, иначе закрыт
                 String sessionStatus = (lastPrice != null) ? "OPEN" : "CLOSED";
 
-                // Защита от мусора
                 if (lastPrice == null && prevPrice == null) continue;
                 if (lastPrice != null && lastPrice.compareTo(BigDecimal.ZERO) <= 0) continue;
                 if (prevPrice != null && prevPrice.compareTo(BigDecimal.ZERO) <= 0) prevPrice = null;
 
                 String isin = (secIsinIdx != -1 && !row.get(secIsinIdx).isNull()) ? row.get(secIsinIdx).asText() : null;
                 String upperName = shortName.toUpperCase();
-                if (defaultTypeId == 1 && (upperName.contains("ETF") || upperName.contains("ПИФ"))) defaultTypeId = 3;
+                if (finalTypeId == 1 && (upperName.contains("ETF") || upperName.contains("ПИФ"))) {
+                    finalTypeId = 3;
+                }
 
-                // ПЕРЕДАЕМ lastPrice (может быть null) и prevPrice (может быть null)
                 securityRepository.upsertSecurityFromMoex(
-                        ticker, shortName, isin, lastPrice, prevPrice, defaultTypeId, sessionStatus
+                        ticker, shortName, isin, lastPrice, prevPrice, finalTypeId, sessionStatus
                 );
                 updatedCount++;
             }

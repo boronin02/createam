@@ -32,7 +32,7 @@ public class SecurityRepository {
     public void upsertSecurityFromMoex(String ticker, String shortName, String isin,
                                        BigDecimal lastPrice, BigDecimal prevPrice, Integer idType, String sessionStatus) {
         String cleanTicker = ticker.trim();
-        Long issuerId = getOrCreateIssuer(shortName.trim());
+        Long issuerId = (idType != null && idType == 4) ? null : getOrCreateIssuer(shortName.trim());
 
         // Для INSERT (если бумаги еще нет в базе) нам нужна хоть какая-то цена.
         BigDecimal insertPrice = (lastPrice != null) ? lastPrice : (prevPrice != null ? prevPrice : BigDecimal.ZERO);
@@ -42,12 +42,11 @@ public class SecurityRepository {
                 INSERT INTO securities 
                 (id_issuer, id_type, ticker, isin, name, current_price, prev_close_price, updated_at, session_status) 
                 VALUES (?, ?, ?, ?, ?, ?, ?, now(), ?)
-                ON CONFLICT (ticker) 
-                DO UPDATE SET 
-                    -- Обновляем current_price ТОЛЬКО если пришел новый lastPrice
+                ON CONFLICT (ticker)
+                DO UPDATE SET
                     current_price = CASE WHEN CAST(? AS NUMERIC) IS NOT NULL THEN CAST(? AS NUMERIC) ELSE securities.current_price END,
-                    -- Обновляем prev_close_price ТОЛЬКО если пришел новый prevPrice
                     prev_close_price = CASE WHEN CAST(? AS NUMERIC) IS NOT NULL THEN CAST(? AS NUMERIC) ELSE securities.prev_close_price END,
+                    id_type = EXCLUDED.id_type,
                     updated_at = now(),
                     session_status = ?
                 """;
